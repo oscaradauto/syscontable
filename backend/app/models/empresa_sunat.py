@@ -28,7 +28,6 @@ class EmpresaSunat(Base):
     empresa_id: Mapped[int] = mapped_column(
         ForeignKey("empresas.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     client_id: Mapped[str] = mapped_column(String(100), nullable=False)
     usuario_sol_cifrado: Mapped[str] = mapped_column(
