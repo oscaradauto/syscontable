@@ -54,17 +54,7 @@ def upgrade() -> None:
         mysql_charset="utf8mb4",
         mysql_collate="utf8mb4_unicode_ci",
     )
-    op.create_index(
-        "ix_empresa_sunat_config_empresa_id",
-        "empresa_sunat_config",
-        ["empresa_id"],
-        unique=False,
-    )
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_empresa_sunat_config_empresa_id",
-        table_name="empresa_sunat_config",
-    )
     op.drop_table("empresa_sunat_config")
