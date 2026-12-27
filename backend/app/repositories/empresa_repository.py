@@ -30,9 +30,10 @@ class EmpresaRepository:
     def get_all(
         self,
         skip: int = 0,
-        limit: int = 100
+        limit: int = 100,
+        activo: bool | None = None
     ) -> list[Empresa]:
-        """Obtiene empresas con paginación."""
+        """Obtiene empresas con paginación y filtro opcional por estado."""
 
         statement = (
             select(Empresa)
@@ -40,6 +41,11 @@ class EmpresaRepository:
             .offset(skip)
             .limit(limit)
         )
+
+        if activo is not None:
+            statement = statement.where(
+                Empresa.activo == activo
+            )
 
         return list(self.db.scalars(statement).all())
 
