@@ -51,7 +51,8 @@ class EmpresaService:
     def get_all(
         self,
         skip: int = 0,
-        limit: int = 100
+        limit: int = 100,
+        activo: bool | None = None
     ) -> list[Empresa]:
 
         if skip < 0:
@@ -60,7 +61,11 @@ class EmpresaService:
         if limit < 1 or limit > 500:
             raise ValueError("El límite debe estar entre 1 y 500.")
 
-        return self.repository.get_all(skip, limit)
+        return self.repository.get_all(
+            skip=skip,
+            limit=limit,
+            activo=activo
+        )
 
     def create(
         self,
