@@ -91,6 +91,16 @@ Una prueba exitosa confirma que SUNAT aceptó la autenticación y emitió un tok
 
 **Permisos SUNAT:** la aplicación registrada en el Menú SOL debe tener habilitado el permiso del servicio que se desea probar. Las credenciales y permisos pueden ser diferentes entre contribuyentes.
 
+El campo `ambiente` se guarda por empresa y se muestra en la respuesta. La prueba OAuth usa el servicio oficial de autenticación de SUNAT; la selección de endpoints operativos de producción u homologación se realizará al implementar cada operación de SIRE, GRE o CPE. No se debe interpretar la opción Beta como una prueba completa contra un ambiente de homologación.
+
+## Pantalla de escritorio
+
+Con el backend iniciado, desde la raíz del repositorio ejecutar:
+
+`python -m desktop.main`
+
+La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE. La URL del backend se configura actualmente en `SunatApiClient` con valor local `http://127.0.0.1:8000`.
+
 ## Pruebas
 
 Ejecutar las pruebas unitarias de configuración OAuth:
@@ -104,3 +114,4 @@ Ejecutar las pruebas unitarias de configuración OAuth:
 - Mantener `.env` fuera del repositorio.
 - Usar HTTPS y una clave Fernet protegida en despliegues reales.
 - La caché de tokens es local al proceso backend; con varios workers cada proceso mantiene su propia caché.
+- La API todavía no tiene autenticación de usuarios; mantener el backend accesible solo desde el entorno local hasta completar el Módulo 2.
