@@ -4,7 +4,7 @@ Sistema de gestión contable y tributaria multiempresa para Perú.
 
 ## Arquitectura
 
-- Aplicación de escritorio Windows: Python y Qt.
+- Aplicación de escritorio Windows: Python y PySide6.
 - API: FastAPI.
 - Persistencia: MySQL y SQLAlchemy.
 - Migraciones: Alembic.
@@ -45,4 +45,62 @@ La API permite guardar una configuración SUNAT independiente por RUC:
 
 El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse.
 
-Esta etapa prepara el almacenamiento seguro. La autenticación OAuth y las pruebas de conexión se implementarán por servicio SUNAT (SIRE, GRE y CPE), porque cada integración puede requerir scopes y operaciones diferentes.
+## Autenticación y prueba de conexión SUNAT
+
+Endpoint:
+
+- `POST /api/v1/empresas/{empresa_id}/sunat/probar-conexion`
+
+Body para SIRE:
+
+```json
+{
+  "servicio": "sire"
+}
+```
+
+Body para GRE:
+
+```json
+{
+  "servicio": "gre"
+}
+```
+
+Body para consulta integrada de validez CPE:
+
+```json
+{
+  "servicio": "consulta_cpe"
+}
+```
+
+Flujos configurados:
+
+| Servicio | Flujo OAuth | Scope |
+|---|---|---|
+| SIRE (RVIE/RCE) | password, usuario SOL + Clave SOL | `https://api-sire.sunat.gob.pe` |
+| GRE | password, usuario SOL + Clave SOL | `https://api-cpe.sunat.gob.pe` |
+| Consulta integrada CPE | client_credentials | `https://api.sunat.gob.pe/v1/contribuyente/contribuyentes` |
+
+Para SIRE y GRE, el usuario OAuth se forma concatenando el RUC de la empresa con su usuario SOL, sin separador. La consulta integrada CPE utiliza el flujo de credenciales de aplicación y no envía usuario ni Clave SOL.
+
+La prueba fuerza una solicitud nueva al servicio de autenticación. Si SUNAT emite un token, la API devuelve el estado, servicio, tipo de token y vigencia; **nunca devuelve el token ni las credenciales al escritorio**. Los tokens se mantienen únicamente en memoria del proceso backend y se reutilizan hasta acercarse a su vencimiento. No se guardan en MySQL.
+
+Una prueba exitosa confirma que SUNAT aceptó la autenticación y emitió un token para el scope solicitado. No equivale todavía a probar una operación funcional de SIRE, GRE o CPE; esas operaciones se implementarán en sus respectivos módulos.
+
+**Permisos SUNAT:** la aplicación registrada en el Menú SOL debe tener habilitado el permiso del servicio que se desea probar. Las credenciales y permisos pueden ser diferentes entre contribuyentes.
+
+## Pruebas
+
+Ejecutar las pruebas unitarias de configuración OAuth:
+
+`python -m unittest discover -s tests -v`
+
+## Seguridad
+
+- No registrar secretos, contraseñas ni tokens en logs.
+- No devolver credenciales ni access tokens en respuestas HTTP.
+- Mantener `.env` fuera del repositorio.
+- Usar HTTPS y una clave Fernet protegida en despliegues reales.
+- La caché de tokens es local al proceso backend; con varios workers cada proceso mantiene su propia caché.
