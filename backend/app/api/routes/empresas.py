@@ -42,12 +42,17 @@ def crear_empresa(
 def listar_empresas(
     skip: int = 0,
     limit: int = 100,
+    activo: bool | None = None,
     db: Session = Depends(get_db)
 ):
     service = EmpresaService(db)
 
     try:
-        return service.get_all(skip=skip, limit=limit)
+        return service.get_all(
+            skip=skip,
+            limit=limit,
+            activo=activo
+        )
 
     except ValueError as error:
         raise HTTPException(
