@@ -1,4 +1,3 @@
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +14,9 @@ class Settings(BaseSettings):
     DATABASE_NAME: str = "syscontable"
     DATABASE_USER: str = "syscontable_user"
     DATABASE_PASSWORD: str = ""
+
+    # La clave debe generarse y mantenerse fuera del repositorio.
+    SECRET_ENCRYPTION_KEY: str = ""
 
     # Configuración API
     API_HOST: str = "127.0.0.1"

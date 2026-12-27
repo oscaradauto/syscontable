@@ -1,26 +1,21 @@
-
 from logging.config import fileConfig
 
 from alembic import context
 
 from backend.app.core.database import engine
-from backend.app.models.base import Base
+from backend.app.models import Base
 
 
-# Configuración de Alembic
 config = context.config
 
-# Configuración de logs
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Conexión SQLAlchemy
 config.set_main_option(
     "sqlalchemy.url",
     engine.url.render_as_string(hide_password=False).replace("%", "%%")
 )
 
-# Metadatos de los modelos
 target_metadata = Base.metadata
 
 

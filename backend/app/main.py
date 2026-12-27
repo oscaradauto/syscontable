@@ -1,9 +1,9 @@
-
 from fastapi import FastAPI
 
 from backend.app.core.config import settings
 from backend.app.api.routes.health import router as health_router
 from backend.app.api.routes.empresas import router as empresas_router
+from backend.app.api.routes.empresa_sunat import router as empresa_sunat_router
 
 
 app = FastAPI(
@@ -23,6 +23,12 @@ app.include_router(
     empresas_router,
     prefix="/api/v1/empresas",
     tags=["Empresas"]
+)
+
+app.include_router(
+    empresa_sunat_router,
+    prefix="/api/v1/empresas",
+    tags=["Configuración SUNAT"]
 )
 
 
