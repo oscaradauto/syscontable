@@ -104,9 +104,6 @@ class SunatWorkspaceView(QWidget):
         brand = QLabel(f"SYSCONTABLE  v{VERSION}")
         brand.setObjectName("brand")
         side.addWidget(brand)
-        caption = QLabel("CENTRO DE SERVICIOS SUNAT")
-        caption.setStyleSheet(f"color: {BLUE}; font-size: 8pt; font-weight: 800;")
-        side.addWidget(caption)
         side.addSpacing(22)
 
         self.nav_buttons = []
