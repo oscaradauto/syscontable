@@ -129,3 +129,23 @@ def desactivar_empresa(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error)
         )
+
+
+@router.patch(
+    "/{empresa_id}/activar",
+    response_model=EmpresaResponse
+)
+def activar_empresa(
+    empresa_id: int,
+    db: Session = Depends(get_db)
+):
+    service = EmpresaService(db)
+
+    try:
+        return service.activate(empresa_id)
+
+    except LookupError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error)
+        )
