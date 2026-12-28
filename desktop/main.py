@@ -1,17 +1,23 @@
 import sys
+import subprocess
+import time
+from pathlib import Path
+
+import requests
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget, QVBoxLayout, QWidget
 
 from desktop.app.views.empresas_view import EmpresasView
 from desktop.app.views.sunat_config_view import SunatConfigView
+from desktop.app.version import VERSION
 
 
 class SyscontableWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Syscontable v1.0")
+        self.setWindowTitle(f"Syscontable v{VERSION}")
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
@@ -56,8 +62,72 @@ class SyscontableWindow(QWidget):
         layout.addWidget(tabs)
 
 
+
+def _start_packaged_backend():
+    """Inicia la API incluida en el instalador; en desarrollo se inicia por separado."""
+    if not getattr(sys, "frozen", False):
+        return None
+
+    backend_exe = Path(sys._MEIPASS) / "backend" / "SyscontableBackend.exe"
+    if not backend_exe.is_file():
+        QMessageBox.critical(
+            None, "Syscontable", "No se encontró el ejecutable local de la API."
+        )
+        return None
+
+    health_url = "http://127.0.0.1:8001/api/v1/health"
+    try:
+        requests.get(health_url, timeout=1).raise_for_status()
+        return None
+    except requests.RequestException:
+        pass
+
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        process = subprocess.Popen(
+            [str(backend_exe)],
+            cwd=str(Path(sys.executable).resolve().parent),
+            creationflags=creation_flags,
+        )
+    except OSError as error:
+        QMessageBox.critical(None, "Syscontable", f"No se pudo iniciar la API: {error}")
+        return None
+
+    for _ in range(25):
+        if process.poll() is not None:
+            QMessageBox.warning(
+                None,
+                "API de Syscontable",
+                "La API local se cerró al iniciar. Verifica el archivo .env y MySQL.",
+            )
+            return None
+        try:
+            requests.get(health_url, timeout=1).raise_for_status()
+            return process
+        except requests.RequestException:
+            time.sleep(0.4)
+
+    QMessageBox.warning(
+        None,
+        "API de Syscontable",
+        "La API no respondió. Verifica la configuración local y MySQL.",
+    )
+    return process
+
+
+def _stop_packaged_backend(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
 def main():
     app = QApplication(sys.argv)
+    backend_process = _start_packaged_backend()
+    app.aboutToQuit.connect(lambda: _stop_packaged_backend(backend_process))
     window = SyscontableWindow()
     window.showMaximized()
     return app.exec()
