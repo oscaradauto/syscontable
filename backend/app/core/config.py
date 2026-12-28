@@ -1,0 +1,32 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+
+    APP_NAME: str = "Syscontable"
+    APP_ENV: str = "development"
+    APP_DEBUG: bool = True
+    APP_VERSION: str = "0.1.0"
+
+    # Configuración de MySQL
+    DATABASE_HOST: str = "127.0.0.1"
+    DATABASE_PORT: int = 3306
+    DATABASE_NAME: str = "syscontable"
+    DATABASE_USER: str = "syscontable_user"
+    DATABASE_PASSWORD: str = ""
+
+    # La clave debe generarse y mantenerse fuera del repositorio.
+    SECRET_ENCRYPTION_KEY: str = ""
+
+    # Configuración API
+    API_HOST: str = "127.0.0.1"
+    API_PORT: int = 8000
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
+
+settings = Settings()

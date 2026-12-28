@@ -1,0 +1,152 @@
+from typing import Any, Literal
+
+import requests
+from sqlalchemy.orm import Session
+
+from backend.app.models.empresa import Empresa
+from backend.app.services.sunat_oauth_service import (
+    SunatOAuthError,
+    SunatOAuthService,
+)
+
+
+SUNAT_SIRE_API_URL = "https://api-sire.sunat.gob.pe"
+SUNAT_CPE_API_URL = "https://api.sunat.gob.pe"
+
+
+class SunatApiError(RuntimeError):
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class SunatApiService:
+    """Operaciones REST de consulta contra los servicios oficiales de SUNAT."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.oauth = SunatOAuthService(db)
+
+    def consultar_periodos_sire(
+        self,
+        empresa_id: int,
+        libro: Literal["rvie", "rce"],
+    ) -> dict | list:
+        empresa = self._obtener_empresa_activa(empresa_id)
+        cod_libro = "140000" if libro == "rvie" else "080000"
+        token = self.oauth.obtener_token(empresa_id, "sire")
+        url = (
+            f"{SUNAT_SIRE_API_URL}/v1/contribuyente/migeigv/libros/"
+            f"rvierce/padron/web/omisos/{cod_libro}/periodos"
+        )
+        return self._request_json(
+            empresa_id,
+            "sire",
+            "GET",
+            url,
+            token.access_token,
+        )
+
+    def validar_comprobante(
+        self,
+        empresa_id: int,
+        datos: dict,
+    ) -> dict:
+        empresa = self._obtener_empresa_activa(empresa_id)
+        url = (
+            f"{SUNAT_CPE_API_URL}/v1/contribuyente/contribuyentes/"
+            f"{empresa.ruc}/validarcomprobante"
+        )
+        payload = dict(datos)
+        token = self.oauth.obtener_token(empresa_id, "consulta_cpe")
+        return self._request_json(
+            empresa_id,
+            "consulta_cpe",
+            "POST",
+            url,
+            token.access_token,
+            json=payload,
+        )
+
+    def _obtener_empresa_activa(self, empresa_id: int) -> Empresa:
+        empresa = self.db.get(Empresa, empresa_id)
+        if empresa is None:
+            raise LookupError("No se encontró la empresa solicitada.")
+        if not empresa.activo:
+            raise ValueError("La empresa está inactiva.")
+        return empresa
+
+    def _request_json(
+        self,
+        empresa_id: int,
+        servicio: Literal["sire", "consulta_cpe"],
+        method: str,
+        url: str,
+        access_token: str,
+        *,
+        params: dict | None = None,
+        json: dict | None = None,
+    ) -> dict | list:
+        # Reintenta una sola vez ante token vencido o revocado.
+        for attempt in range(2):
+            token_value = access_token
+            if attempt == 1:
+                try:
+                    token_value = self.oauth.obtener_token(
+                        empresa_id,
+                        servicio,
+                        force_refresh=True,
+                    ).access_token
+                except (AttributeError, SunatOAuthError) as error:
+                    raise SunatApiError(
+                        "No fue posible renovar la autenticación con SUNAT."
+                    ) from error
+            try:
+                response = requests.request(
+                    method,
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {token_value}",
+                        "Accept": "application/json",
+                        "Content-Type": "application/json",
+                    },
+                    params=params,
+                    json=json,
+                    timeout=(5, 30),
+                )
+            except requests.RequestException as error:
+                raise SunatApiError(
+                    "No fue posible comunicarse con SUNAT. Verifica tu conexión "
+                    "a Internet e inténtalo nuevamente."
+                ) from error
+
+            if response.status_code == 401 and attempt == 0:
+                continue
+            if not 200 <= response.status_code < 300:
+                detail = ""
+                try:
+                    body = response.json()
+                    detail = body.get("msg") or body.get("message") or ""
+                except (ValueError, AttributeError):
+                    pass
+                message = "SUNAT rechazó la consulta."
+                if detail:
+                    message = f"{message} {str(detail)[:400]}"
+                status_code = 400 if response.status_code in (400, 422) else (
+                    401 if response.status_code in (401, 403) else 502
+                )
+                raise SunatApiError(message, status_code)
+
+            try:
+                result = response.json()
+            except ValueError as error:
+                raise SunatApiError(
+                    "SUNAT respondió con un formato JSON no válido."
+                ) from error
+            if isinstance(result, (dict, list)):
+                return result
+            raise SunatApiError(
+                "SUNAT respondió con un JSON cuyo contenido no es un objeto ni una lista."
+            )
+
+        raise SunatApiError("SUNAT no autorizó la consulta después de renovar el token.", 401)

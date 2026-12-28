@@ -1,0 +1,125 @@
+# Syscontable
+
+Sistema de gestión contable y tributaria multiempresa para Perú.
+
+## Arquitectura
+
+- Aplicación de escritorio Windows: Python y PySide6.
+- API: FastAPI.
+- Persistencia: MySQL y SQLAlchemy.
+- Migraciones: Alembic.
+- Integración SUNAT: REST/OAuth 2.0 o SOAP, según el servicio.
+
+La aplicación de escritorio consume la API. No debe conectarse directamente a MySQL.
+
+## Configuración local
+
+1. Crear un entorno virtual e instalar dependencias:
+
+   `pip install -r requirements.txt`
+
+2. Copiar `.env.example` a `.env` y completar los datos locales de MySQL.
+
+3. Generar una clave Fernet para cifrar credenciales SUNAT:
+
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+
+4. Copiar el resultado en `SECRET_ENCRYPTION_KEY` dentro de `.env`.
+
+**Importante:** no subir `.env` ni la clave de cifrado al repositorio. Si se pierde o cambia la clave, no podrán descifrarse las credenciales que se cifraron con ella. En despliegues reales debe almacenarse en un gestor de secretos y respaldarse de forma segura.
+
+## Migraciones
+
+Aplicar las migraciones pendientes:
+
+`alembic upgrade head`
+
+La migración de configuración SUNAT crea una tabla independiente vinculada a cada empresa. En una base de datos que ya tiene registrada la migración inicial de empresas, Alembic aplicará únicamente la nueva migración.
+
+## Configuración SUNAT por empresa
+
+La API permite guardar una configuración SUNAT independiente por RUC:
+
+- `GET /api/v1/empresas/{empresa_id}/sunat`
+- `PUT /api/v1/empresas/{empresa_id}/sunat`
+
+El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse.
+
+## Autenticación y prueba de conexión SUNAT
+
+Endpoint:
+
+- `POST /api/v1/empresas/{empresa_id}/sunat/probar-conexion`
+
+Body para SIRE:
+
+```json
+{
+  "servicio": "sire"
+}
+```
+
+Body para GRE:
+
+```json
+{
+  "servicio": "gre"
+}
+```
+
+Body para consulta integrada de validez CPE:
+
+```json
+{
+  "servicio": "consulta_cpe"
+}
+```
+
+Flujos configurados:
+
+| Servicio | Flujo OAuth | Scope |
+|---|---|---|
+| SIRE (RVIE/RCE) | password, usuario SOL + Clave SOL | `https://api-sire.sunat.gob.pe` |
+| GRE | password, usuario SOL + Clave SOL | `https://api-cpe.sunat.gob.pe` |
+| Consulta integrada CPE | client_credentials | `https://api.sunat.gob.pe/v1/contribuyente/contribuyentes` |
+
+Para SIRE y GRE, el usuario OAuth se forma concatenando el RUC de la empresa con su usuario SOL, sin separador. La consulta integrada CPE utiliza el flujo de credenciales de aplicación y no envía usuario ni Clave SOL.
+
+La prueba fuerza una solicitud nueva al servicio de autenticación. Si SUNAT emite un token, la API devuelve el estado, servicio, tipo de token y vigencia; **nunca devuelve el token ni las credenciales al escritorio**. Los tokens se mantienen únicamente en memoria del proceso backend y se reutilizan hasta acercarse a su vencimiento. No se guardan en MySQL.
+
+Una prueba exitosa confirma que SUNAT aceptó la autenticación y emitió un token para el scope solicitado. No equivale todavía a probar una operación funcional de SIRE, GRE o CPE; esas operaciones se implementarán en sus respectivos módulos.
+
+**Permisos SUNAT:** la aplicación registrada en el Menú SOL debe tener habilitado el permiso del servicio que se desea probar. Las credenciales y permisos pueden ser diferentes entre contribuyentes.
+
+El campo `ambiente` se guarda por empresa y se muestra en la respuesta. La prueba OAuth usa el servicio oficial de autenticación de SUNAT; la selección de endpoints operativos de producción u homologación se realizará al implementar cada operación de SIRE, GRE o CPE. No se debe interpretar la opción Beta como una prueba completa contra un ambiente de homologación.
+
+## Pantalla de escritorio
+
+Iniciar el backend desde la raíz del repositorio:
+
+`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8001`
+
+En otra terminal, iniciar la aplicación de escritorio:
+
+`python -m desktop.main`
+
+La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE.
+
+El cliente de escritorio utiliza por defecto `http://127.0.0.1:8001`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
+
+`$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
+
+## Pruebas
+
+Ejecutar las pruebas unitarias de configuración OAuth:
+
+`python -m unittest discover -s tests -v`
+
+## Seguridad
+
+- No registrar secretos, contraseñas ni tokens en logs.
+- No devolver credenciales ni access tokens en respuestas HTTP.
+- Mantener `.env` fuera del repositorio.
+- Usar HTTPS y una clave Fernet protegida en despliegues reales.
+- La caché de tokens es local al proceso backend; con varios workers cada proceso mantiene su propia caché.
+- La API todavía no tiene autenticación de usuarios; mantener el backend accesible solo desde el entorno local hasta completar el Módulo 2.
