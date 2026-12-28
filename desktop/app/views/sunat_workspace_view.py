@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
+from desktop.app.views.update_view import UpdateView
 
 
 APP_BG = "#0f1216"
@@ -113,6 +114,7 @@ class SunatWorkspaceView(QWidget):
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
             ("⇢   Guías de remisión", 3),
+            ("↻   Actualizar sistema", 4),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -148,6 +150,7 @@ class SunatWorkspaceView(QWidget):
         self.pages.addWidget(self._build_sire_page())
         self.pages.addWidget(self._build_cpe_page())
         self.pages.addWidget(self._build_gre_page())
+        self.pages.addWidget(UpdateView())
         main.addWidget(self.pages, 1)
 
         root.addWidget(sidebar)
