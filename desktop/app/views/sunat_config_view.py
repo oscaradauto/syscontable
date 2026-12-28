@@ -273,6 +273,10 @@ class SunatConfigView(QWidget):
         value = self.company_combo.currentData()
         return int(value) if value is not None else None
 
+    def refresh_companies(self):
+        """Actualiza el selector al volver a la pestaña SUNAT."""
+        self._load_companies()
+
     def _load_companies(self):
         self.status_label.setText("Consultando empresas...")
         try:
