@@ -46,8 +46,13 @@ class SyscontableWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         tabs = QTabWidget()
         tabs.setTabPosition(QTabWidget.TabPosition.North)
-        tabs.addTab(SunatConfigView(), "Conexion SUNAT")
-        tabs.addTab(EmpresasView(), "Configuracion")
+        sunat_view = SunatConfigView()
+        empresas_view = EmpresasView()
+        tabs.addTab(sunat_view, "Conexion SUNAT")
+        tabs.addTab(empresas_view, "Configuracion")
+        tabs.currentChanged.connect(
+            lambda index: sunat_view.refresh_companies() if index == 0 else None
+        )
         layout.addWidget(tabs)
 
 
