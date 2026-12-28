@@ -24,6 +24,7 @@ class SunatOAuthCredentialTests(unittest.TestCase):
         self.service.repository.get_by_empresa_id.return_value = (
             SimpleNamespace(
                 client_id="59e76bb0-8fb2-4fe4-997b-cda9e54739d4",
+                client_secret_cifrado="secreto-cifrado-de-prueba",
                 activo=True,
                 ambiente="produccion",
             )
