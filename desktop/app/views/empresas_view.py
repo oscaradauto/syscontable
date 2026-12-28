@@ -204,9 +204,6 @@ class EmpresasView(QWidget):
         self.razon_social_input = QLineEdit()
         self.razon_social_input.setMaxLength(200)
         form.addRow("Razón social *:", self.razon_social_input)
-        self.nombre_comercial_input = QLineEdit()
-        self.nombre_comercial_input.setMaxLength(200)
-        form.addRow("Nombre comercial *:", self.nombre_comercial_input)
         self.direccion_input = QLineEdit()
         self.direccion_input.setMaxLength(250)
         form.addRow("Dirección *:", self.direccion_input)
@@ -278,7 +275,7 @@ class EmpresasView(QWidget):
         self._selected_empresa_id = int(company["id"])
         self.ruc_input.setText(company.get("ruc") or "")
         self.razon_social_input.setText(company.get("razon_social") or "")
-        self.nombre_comercial_input.setText(company.get("nombre_comercial") or "")
+        self._nombre_comercial_actual = company.get("nombre_comercial")
         self.direccion_input.setText(company.get("direccion") or "")
         self.email_input.setText(company.get("email") or "")
         self.telefono_input.setText(company.get("telefono") or "")
@@ -294,7 +291,6 @@ class EmpresasView(QWidget):
         for field in (
             self.ruc_input,
             self.razon_social_input,
-            self.nombre_comercial_input,
             self.direccion_input,
             self.email_input,
             self.telefono_input,
@@ -309,7 +305,7 @@ class EmpresasView(QWidget):
         return {
             "ruc": self.ruc_input.text().strip(),
             "razon_social": self.razon_social_input.text().strip(),
-            "nombre_comercial": self.nombre_comercial_input.text().strip() or None,
+            "nombre_comercial": getattr(self, "_nombre_comercial_actual", None) if self._selected_empresa_id is not None else None,
             "direccion": self.direccion_input.text().strip() or None,
             "email": self.email_input.text().strip() or None,
             "telefono": self.telefono_input.text().strip() or None,
@@ -320,7 +316,6 @@ class EmpresasView(QWidget):
         campos_obligatorios = {
             "RUC": data["ruc"],
             "razón social": data["razon_social"],
-            "nombre comercial": data["nombre_comercial"],
             "dirección": data["direccion"],
             "correo electrónico": data["email"],
             "teléfono": data["telefono"],
