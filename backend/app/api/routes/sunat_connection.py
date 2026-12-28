@@ -3,10 +3,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.schemas.sunat_connection import (
+    SunatCpeValidationInput,
     SunatConnectionTestInput,
     SunatConnectionTestResponse,
 )
 from backend.app.services.empresa_sunat_service import EmpresaSunatService
+from backend.app.services.sunat_api_service import SunatApiError, SunatApiService
 from backend.app.services.sunat_oauth_service import (
     SunatOAuthError,
     SunatOAuthService,
@@ -45,17 +47,50 @@ def probar_conexion_sunat(
             ),
         )
     except LookupError as error:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(error),
-        ) from error
+        raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(error),
-        ) from error
+        raise HTTPException(status_code=400, detail=str(error)) from error
     except SunatOAuthError as error:
-        raise HTTPException(
-            status_code=error.status_code,
-            detail=str(error),
-        ) from error
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+
+@router.get(
+    "/{empresa_id}/sunat/sire/periodos",
+    summary="Consultar periodos habilitados de RVIE o RCE en SUNAT",
+)
+def consultar_periodos_sire(
+    empresa_id: int,
+    libro: Literal["rvie", "rce"] = "rvie",
+    db: Session = Depends(get_db),
+):
+    try:
+        return SunatApiService(db).consultar_periodos_sire(empresa_id, libro)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except (SunatApiError, SunatOAuthError) as error:
+        code = error.status_code if isinstance(error, SunatApiError) else error.status_code
+        raise HTTPException(status_code=code, detail=str(error)) from error
+
+
+@router.post(
+    "/{empresa_id}/sunat/consulta-cpe",
+    summary="Consultar la validez de un comprobante electrónico en SUNAT",
+)
+def consultar_validez_cpe(
+    empresa_id: int,
+    datos: SunatCpeValidationInput,
+    db: Session = Depends(get_db),
+):
+    try:
+        return SunatApiService(db).validar_comprobante(
+            empresa_id,
+            datos.model_dump(by_alias=True, exclude_none=True),
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except (SunatApiError, SunatOAuthError) as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
