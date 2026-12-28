@@ -122,7 +122,7 @@ class SunatWorkspaceView(QWidget):
             side.addWidget(button)
 
         side.addStretch()
-        logout = QPushButton("←   Volver a conexión")
+        logout = QPushButton("←   Salir")
         logout.clicked.connect(self._logout)
         side.addWidget(logout)
 
