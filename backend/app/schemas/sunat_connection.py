@@ -1,11 +1,14 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 
 class SunatConnectionTestInput(BaseModel):
     servicio: Literal["sire", "gre", "consulta_cpe"]
+    usuario_sol: SecretStr
+    clave_sol: SecretStr
+    client_secret: SecretStr
 
 
 class SunatConnectionTestResponse(BaseModel):
