@@ -299,6 +299,8 @@ class SunatConfigView(QWidget):
         )
         if companies:
             self._on_company_changed(self.company_combo.currentIndex())
+        else:
+            self._on_company_changed(-1)
 
     def _on_company_changed(self, _index: int):
         self.client_id_input.clear()
