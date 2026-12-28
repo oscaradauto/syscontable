@@ -259,7 +259,7 @@ class SunatConfigView(QWidget):
         self.test_button = QPushButton("Probar conexión")
         self.test_button.setObjectName("primaryButton")
         self.test_button.clicked.connect(self._test_connection)
-        self.refresh_button = QPushButton("Actualizar empresas")
+        self.refresh_button = QPushButton("Actualizar lista")
         self.refresh_button.clicked.connect(self._load_companies)
         buttons.addWidget(self.save_button)
         buttons.addWidget(self.test_button)
