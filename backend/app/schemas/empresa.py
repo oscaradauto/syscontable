@@ -31,14 +31,13 @@ class EmpresaCreate(EmpresaBase):
     """Datos necesarios para registrar una empresa: todos obligatorios."""
 
     razon_social: str = Field(min_length=1, max_length=200)
-    nombre_comercial: str = Field(min_length=1, max_length=200)
+    nombre_comercial: str | None = None
     direccion: str = Field(min_length=1, max_length=250)
     email: EmailStr
     telefono: str = Field(min_length=1, max_length=20)
 
     @field_validator(
         "razon_social",
-        "nombre_comercial",
         "direccion",
         "telefono",
         mode="before",
