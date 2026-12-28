@@ -75,7 +75,7 @@ def _start_packaged_backend():
         )
         return None
 
-    health_url = "http://127.0.0.1:8001/api/v1/health"
+    health_url = "http://127.0.0.1:8000/api/v1/health"
     try:
         requests.get(health_url, timeout=1).raise_for_status()
         return None
