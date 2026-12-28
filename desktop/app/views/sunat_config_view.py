@@ -343,13 +343,11 @@ class SunatConfigView(QWidget):
             # El indicador informa que existe uno cifrado en el backend.
             self.client_secret_input.clear()
             secret_guardado = config.get("credenciales_configuradas", False)
-            self.client_secret_input.setEnabled(not secret_guardado)
+            self.client_secret_input.setEnabled(True)
             self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL para conectar")
             self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL para conectar")
             self.client_secret_input.setPlaceholderText(
-                "••••••••  (Client Secret guardado)"
-                if secret_guardado
-                else "Ingresa el Client Secret para completar la configuración"
+                "Ingresa el Client Secret de la aplicación SUNAT al conectar"
             )
 
     def _save_configuration(self):
@@ -436,11 +434,12 @@ class SunatConfigView(QWidget):
 
         usuario_sol = self.usuario_sol_input.text().strip()
         clave_sol = self.clave_sol_input.text()
-        if not usuario_sol or not clave_sol:
+        client_secret = self.client_secret_input.text()
+        if not usuario_sol or not clave_sol or not client_secret:
             QMessageBox.warning(
                 self,
-                "Credenciales SOL requeridas",
-                "Ingresa únicamente tu Usuario SOL y tu Clave SOL para conectar.",
+                "Credenciales requeridas",
+                "Ingresa Usuario SOL, Clave SOL y Client Secret para conectar.",
             )
             return
 
@@ -458,18 +457,20 @@ class SunatConfigView(QWidget):
         self.save_button.setEnabled(False)
         self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
-            # Client ID y Client Secret se recuperan desde MySQL en el backend.
-            # Solo se envían Usuario SOL y Clave SOL para esta autenticación.
+            # El Client ID se recupera de la configuración guardada.
+            # Las tres credenciales se envían para esta autenticación.
             result = self.api.probar_conexion(
                 empresa_id,
                 "sire",
                 {
                     "usuario_sol": usuario_sol,
                     "clave_sol": clave_sol,
+                    "client_secret": client_secret,
                 },
             )
             self.usuario_sol_input.clear()
             self.clave_sol_input.clear()
+            self.client_secret_input.clear()
         except SunatApiError as error:
             self.status_label.setText(f"Conexión no validada: {error}")
             QMessageBox.warning(
