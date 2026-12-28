@@ -17,14 +17,13 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-RestartApplications=yes
 UninstallDisplayIcon={app}\Syscontable.exe
 
 [Files]
 Source: "..\dist\desktop\Syscontable.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\backend\SyscontableBackend.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "IniciarBackend.bat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\.env.example"; DestDir: "{app}"; DestName: ".env.example"; Flags: onlyifdoesntexist
+Source: "..\.env.example"; DestDir: "{app}"; DestName: ".env"; Flags: onlyifdoesntexist
 
 [Icons]
 Name: "{autoprograms}\Syscontable"; Filename: "{app}\Syscontable.exe"
