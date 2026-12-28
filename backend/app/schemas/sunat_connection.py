@@ -8,6 +8,7 @@ class SunatConnectionTestInput(BaseModel):
     servicio: Literal["sire", "gre", "consulta_cpe"]
     usuario_sol: SecretStr = Field(min_length=1)
     clave_sol: SecretStr = Field(min_length=1)
+    client_secret: SecretStr = Field(min_length=1)
 
     @field_validator("usuario_sol")
     @classmethod
