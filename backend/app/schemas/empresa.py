@@ -101,6 +101,13 @@ class EmpresaResponse(EmpresaBase):
 
     model_config = ConfigDict(from_attributes=True)
 
+    # Los registros antiguos pueden tener estos datos vacíos.
+    # La obligatoriedad se aplica al crear y actualizar empresas.
+    nombre_comercial: str | None = None
+    direccion: str | None = None
+    email: EmailStr | None = None
+    telefono: str | None = None
+
     id: int
     activo: bool
     fecha_creacion: datetime
