@@ -95,11 +95,19 @@ El campo `ambiente` se guarda por empresa y se muestra en la respuesta. La prueb
 
 ## Pantalla de escritorio
 
-Con el backend iniciado, desde la raíz del repositorio ejecutar:
+Iniciar el backend desde la raíz del repositorio:
+
+`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8001`
+
+En otra terminal, iniciar la aplicación de escritorio:
 
 `python -m desktop.main`
 
-La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE. La URL del backend se configura actualmente en `SunatApiClient` con valor local `http://127.0.0.1:8000`.
+La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE.
+
+El cliente de escritorio utiliza por defecto `http://127.0.0.1:8001`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
+
+`$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
 
 ## Pruebas
 
