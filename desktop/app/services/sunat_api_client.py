@@ -102,7 +102,7 @@ class SunatApiClient:
         self,
         empresa_id: int,
         libro: str = "rvie",
-    ) -> dict:
+    ) -> dict | list:
         return self._request(
             "GET",
             f"/api/v1/empresas/{empresa_id}/sunat/sire/periodos",
