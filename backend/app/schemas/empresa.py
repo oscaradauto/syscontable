@@ -14,21 +14,26 @@ class EmpresaBase(BaseModel):
         max_length=200
     )
 
-    nombre_comercial: str | None = Field(
-        default=None,
-        max_length=200
+    nombre_comercial: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Nombre comercial de la empresa"
     )
 
-    direccion: str | None = Field(
-        default=None,
-        max_length=250
+    direccion: str = Field(
+        min_length=1,
+        max_length=250,
+        description="Dirección de la empresa"
     )
 
-    email: EmailStr | None = None
+    email: EmailStr = Field(
+        description="Correo electrónico de la empresa"
+    )
 
-    telefono: str | None = Field(
-        default=None,
-        max_length=20
+    telefono: str = Field(
+        min_length=1,
+        max_length=20,
+        description="Teléfono de la empresa"
     )
 
     @field_validator("ruc", mode="before")
@@ -59,19 +64,26 @@ class EmpresaBase(BaseModel):
         return value
 
     @field_validator(
+        "razon_social",
         "nombre_comercial",
         "direccion",
-        "telefono"
+        "telefono",
+        mode="before"
     )
     @classmethod
-    def limpiar_campos_opcionales(
-        cls,
-        value: str | None
-    ) -> str | None:
-        if value is None:
-            return None
+    def validar_textos_obligatorios(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Este campo es obligatorio.")
 
-        return value.strip() or None
+        return value.strip()
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def validar_email_obligatorio(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("El correo electrónico es obligatorio.")
+
+        return value.strip()
 
 
 class EmpresaCreate(EmpresaBase):
