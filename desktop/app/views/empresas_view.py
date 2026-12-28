@@ -183,8 +183,12 @@ class EmpresasView(QWidget):
         self.deactivate_button = QPushButton("Desactivar empresa")
         self.deactivate_button.setEnabled(False)
         self.deactivate_button.clicked.connect(self._deactivate_company)
+        self.activate_button = QPushButton("Activar empresa")
+        self.activate_button.setEnabled(False)
+        self.activate_button.clicked.connect(self._activate_company)
         table_buttons.addWidget(self.refresh_button)
         table_buttons.addStretch()
+        table_buttons.addWidget(self.activate_button)
         table_buttons.addWidget(self.deactivate_button)
         table_layout.addLayout(table_buttons)
         root.addWidget(table_group)
@@ -267,6 +271,7 @@ class EmpresasView(QWidget):
         selected = self.table.selectionModel().selectedRows()
         if not selected:
             self.deactivate_button.setEnabled(False)
+            self.activate_button.setEnabled(False)
             return
         row = selected[0].row()
         company = self.table.item(row, 4).data(Qt.ItemDataRole.UserRole)
@@ -278,7 +283,9 @@ class EmpresasView(QWidget):
         self.email_input.setText(company.get("email") or "")
         self.telefono_input.setText(company.get("telefono") or "")
         self.ruc_input.setEnabled(False)
-        self.deactivate_button.setEnabled(bool(company.get("activo")))
+        is_active = bool(company.get("activo"))
+        self.deactivate_button.setEnabled(is_active)
+        self.activate_button.setEnabled(not is_active)
         self.save_button.setText("Guardar cambios")
 
     def _clear_form(self):
@@ -295,6 +302,7 @@ class EmpresasView(QWidget):
             field.clear()
         self.ruc_input.setEnabled(True)
         self.deactivate_button.setEnabled(False)
+        self.activate_button.setEnabled(False)
         self.save_button.setText("Guardar empresa")
 
     def _company_payload(self) -> dict:
@@ -357,4 +365,31 @@ class EmpresasView(QWidget):
             self,
             "Administración de empresas",
             "La empresa se desactivó correctamente.",
+        )
+
+    def _activate_company(self):
+        if self._selected_empresa_id is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Confirmar activación",
+            "¿Deseas activar esta empresa? Volverá a aparecer en el selector "
+            "de empresas de Conexion SUNAT.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.api.activar_empresa(self._selected_empresa_id)
+        except SunatApiError as error:
+            QMessageBox.critical(self, "No se pudo activar", str(error))
+            self.status_label.setText(f"Error: {error}")
+            return
+        self._load_companies()
+        self.status_label.setText("La empresa se activó correctamente.")
+        QMessageBox.information(
+            self,
+            "Administración de empresas",
+            "La empresa se activó correctamente.",
         )
