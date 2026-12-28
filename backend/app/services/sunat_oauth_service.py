@@ -185,8 +185,7 @@ class SunatOAuthService:
         missing_credentials = [
             name
             for name, value in (
-                ("Usuario SOL", config.usuario_sol_cifrado),
-                ("Clave SOL", config.clave_sol_cifrada),
+                ("Client ID", config.client_id),
                 ("Client Secret", config.client_secret_cifrado),
             )
             if not value or not value.strip()
