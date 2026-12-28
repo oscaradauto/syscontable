@@ -18,6 +18,53 @@ app = FastAPI(
 )
 
 
+def _mensaje_validacion_espanol(error: dict) -> str:
+    """Convierte los errores de validación de FastAPI/Pydantic a español."""
+    ubicacion = error.get("loc", ())
+    campo = str(ubicacion[-1]).lower() if ubicacion else ""
+    tipo = error.get("type", "")
+    mensaje = str(error.get("msg", ""))
+
+    if campo == "email" or "email" in mensaje.lower():
+        return "Ingresa una dirección de correo electrónico válida."
+    if tipo == "missing":
+        nombres = {
+            "ruc": "El RUC",
+            "razon_social": "La razón social",
+            "client_id": "El Client ID",
+            "client_secret": "El Client Secret",
+        }
+        return f"{nombres.get(campo, 'Este dato')} es obligatorio."
+    if tipo in ("string_too_short", "string_too_long"):
+        return "El dato ingresado no cumple con la longitud permitida."
+    if tipo in ("int_parsing", "int_type"):
+        return "Ingresa un número entero válido."
+    if tipo in ("float_parsing", "float_type"):
+        return "Ingresa un número válido."
+    if tipo == "bool_parsing":
+        return "Ingresa un valor válido."
+    if mensaje.lower().startswith("value error,"):
+        return mensaje.split(",", 1)[1].strip()
+    if mensaje.lower().startswith("value error:"):
+        return mensaje.split(":", 1)[1].strip()
+    return "Revisa los datos ingresados e intenta nuevamente."
+
+
+@app.exception_handler(RequestValidationError)
+async def manejar_error_validacion(
+    request: Request,
+    exc: RequestValidationError,
+):
+    errores = [
+        {"msg": _mensaje_validacion_espanol(error)}
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errores},
+    )
+
+
 app.include_router(
     health_router,
     prefix="/api/v1",
