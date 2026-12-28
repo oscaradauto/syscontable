@@ -22,7 +22,7 @@ class SunatConnectionTestResponse(BaseModel):
 class SunatCpeValidationInput(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-    num_ruc: str = Field(alias="numRuc", min_length=11, max_length=11, pattern=r"^\\d{11}$")
+    num_ruc: str = Field(alias="numRuc", min_length=11, max_length=11, pattern=r"^[0-9]{11}$")
     cod_comp: str = Field(alias="codComp", min_length=2, max_length=2)
     numero_serie: str = Field(alias="numeroSerie", min_length=4, max_length=4)
     numero: int = Field(gt=0, le=99999999)
