@@ -441,6 +441,9 @@ class SunatConfigView(QWidget):
             f"en ambiente {result['ambiente']}."
         )
         empresa_label = self.company_combo.currentText()
+        if hasattr(self, "workspace"):
+            self.stack.removeWidget(self.workspace)
+            self.workspace.deleteLater()
         self.workspace = SunatWorkspaceView(
             empresa_id=empresa_id,
             empresa_label=empresa_label,
