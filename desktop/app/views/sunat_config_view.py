@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -251,6 +253,33 @@ class SunatConfigView(QWidget):
         connection_form.addRow("Servicio:", self.service_combo)
         root.addWidget(connection_group)
 
+        sire_group = QGroupBox("Consulta de períodos SIRE")
+        sire_layout = QVBoxLayout(sire_group)
+        sire_controls = QHBoxLayout()
+        self.sire_book_combo = QComboBox()
+        self.sire_book_combo.addItem("RVIE - Registro de Ventas", "rvie")
+        self.sire_book_combo.addItem("RCE - Registro de Compras", "rce")
+        self.sire_query_button = QPushButton("Consultar períodos")
+        self.sire_query_button.clicked.connect(self._consultar_periodos_sire)
+        sire_controls.addWidget(QLabel("Libro:"))
+        sire_controls.addWidget(self.sire_book_combo, 1)
+        sire_controls.addWidget(self.sire_query_button)
+        sire_layout.addLayout(sire_controls)
+        self.sire_result_label = QLabel(
+            "Selecciona una empresa configurada y consulta los períodos disponibles."
+        )
+        self.sire_result_label.setObjectName("muted")
+        self.sire_result_label.setWordWrap(True)
+        sire_layout.addWidget(self.sire_result_label)
+        self.sire_table = QTableWidget(0, 0)
+        self.sire_table.setVisible(False)
+        self.sire_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.sire_table.setAlternatingRowColors(True)
+        self.sire_table.horizontalHeader().setStretchLastSection(True)
+        self.sire_table.setMinimumHeight(150)
+        sire_layout.addWidget(self.sire_table)
+        root.addWidget(sire_group)
+
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         self.save_button = QPushButton("Guardar configuración")
@@ -410,6 +439,93 @@ class SunatConfigView(QWidget):
         )
         QMessageBox.information(self, "Configuración SUNAT", message)
         self.status_label.setText(message)
+
+    def _consultar_periodos_sire(self):
+        empresa_id = self._selected_empresa_id()
+        if empresa_id is None or not self._has_sunat_config:
+            QMessageBox.warning(
+                self,
+                "Configuración requerida",
+                "Selecciona una empresa con configuración SUNAT guardada.",
+            )
+            return
+
+        libro = self.sire_book_combo.currentData()
+        nombre_libro = self.sire_book_combo.currentText()
+        self.sire_query_button.setEnabled(False)
+        self.sire_table.setVisible(False)
+        self.sire_result_label.setText(
+            f"Consultando períodos {nombre_libro} en SUNAT..."
+        )
+        try:
+            result = self.api.consultar_periodos_sire(empresa_id, libro)
+        except SunatApiError as error:
+            self.sire_result_label.setText(f"No se pudo consultar SIRE: {error}")
+            QMessageBox.warning(self, "Consulta SIRE", str(error))
+            return
+        finally:
+            self.sire_query_button.setEnabled(True)
+
+        if isinstance(result, list):
+            periods = result
+        elif isinstance(result, dict):
+            periods = result.get("lisPeriodos")
+            if periods is None:
+                periods = result.get("periodos", [])
+            if not isinstance(periods, list):
+                periods = []
+        else:
+            periods = []
+
+        if not periods:
+            self.sire_table.setRowCount(0)
+            self.sire_table.setColumnCount(0)
+            self.sire_result_label.setText(
+                f"SUNAT respondió correctamente para {nombre_libro}, "
+                "pero no reportó períodos disponibles para esta empresa."
+            )
+            return
+
+        normalized = [
+            item if isinstance(item, dict) else {"Detalle": str(item)}
+            for item in periods
+        ]
+        preferred = [
+            ("Ejercicio", ("numEjercicio", "ejercicio")),
+            ("Período", ("perTributario", "periodo", "periodoTributario")),
+            ("Código de estado", ("codEstado", "codigoEstado")),
+            ("Estado", ("desEstado", "estado", "descripcionEstado")),
+        ]
+        columns = []
+        for label, aliases in preferred:
+            if any(alias in row for row in normalized for alias in aliases):
+                columns.append((label, aliases[0] if any(
+                    aliases[0] in row for row in normalized
+                ) else next(alias for alias in aliases if any(alias in row for row in normalized))))
+        known = {key for _, key in columns}
+        for row in normalized:
+            for key in row:
+                if key not in known:
+                    columns.append((str(key), key))
+                    known.add(key)
+
+        self.sire_table.clear()
+        self.sire_table.setColumnCount(len(columns))
+        self.sire_table.setHorizontalHeaderLabels([label for label, _ in columns])
+        self.sire_table.setRowCount(len(normalized))
+        for row_index, row in enumerate(normalized):
+            for column_index, (_, key) in enumerate(columns):
+                value = row.get(key, "")
+                self.sire_table.setItem(
+                    row_index,
+                    column_index,
+                    QTableWidgetItem("" if value is None else str(value)),
+                )
+        self.sire_table.resizeColumnsToContents()
+        self.sire_table.setVisible(True)
+        self.sire_result_label.setText(
+            f"SUNAT devolvió {len(normalized)} período(s) para {nombre_libro}."
+        )
 
     def _test_connection(self):
         empresa_id = self._selected_empresa_id()
