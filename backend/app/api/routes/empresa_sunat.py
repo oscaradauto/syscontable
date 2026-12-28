@@ -44,9 +44,18 @@ def guardar_configuracion_sunat(
         return service.guardar(
             empresa_id=empresa_id,
             client_id=datos.client_id,
-            usuario_sol=datos.usuario_sol.get_secret_value(),
-            clave_sol=datos.clave_sol.get_secret_value(),
-            client_secret=datos.client_secret.get_secret_value(),
+            usuario_sol=(
+                datos.usuario_sol.get_secret_value()
+                if datos.usuario_sol else None
+            ),
+            clave_sol=(
+                datos.clave_sol.get_secret_value()
+                if datos.clave_sol else None
+            ),
+            client_secret=(
+                datos.client_secret.get_secret_value()
+                if datos.client_secret else None
+            ),
             ambiente=datos.ambiente,
         )
     except LookupError as error:
