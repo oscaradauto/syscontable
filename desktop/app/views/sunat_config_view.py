@@ -1,7 +1,4 @@
-from datetime import datetime
-from time import monotonic
-
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
@@ -33,9 +30,6 @@ TEXT = "#f0f2f5"
 MUTED = "#8f9baa"
 MUTED_DARK = "#687584"
 BLUE = "#4da6ff"
-GREEN = "#5cb85c"
-ORANGE = "#ffa64d"
-RED = "#d9534f"
 
 
 class SunatConfigView(QWidget):
@@ -45,9 +39,6 @@ class SunatConfigView(QWidget):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
         self._has_sunat_config = False
-        self._token_expires_at: float | None = None
-        self._last_authentication: datetime | None = None
-
         self.setWindowTitle("Syscontable - Configuración SUNAT")
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
@@ -64,10 +55,6 @@ class SunatConfigView(QWidget):
             self.setMinimumSize(560, 420)
         self._apply_theme()
         self._build_ui()
-
-        self.expiration_timer = QTimer(self)
-        self.expiration_timer.setInterval(1000)
-        self.expiration_timer.timeout.connect(self._refresh_token_status)
 
         self._load_companies()
 
@@ -257,7 +244,7 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Ambiente:", self.environment_combo)
         root.addWidget(credentials_group)
 
-        connection_group = QGroupBox("Estado de autenticación")
+        connection_group = QGroupBox("Servicio SUNAT")
         connection_form = QFormLayout(connection_group)
         connection_form.setHorizontalSpacing(16)
         connection_form.setVerticalSpacing(10)
@@ -270,19 +257,6 @@ class SunatConfigView(QWidget):
             "consulta_cpe",
         )
         connection_form.addRow("Servicio:", self.service_combo)
-
-        self.auth_status_label = QLabel("●  Sin validar en esta sesión")
-        self.auth_status_label.setStyleSheet(f"color: {MUTED}; font-weight: 700;")
-        connection_form.addRow("Estado:", self.auth_status_label)
-
-        self.token_type_label = QLabel("—")
-        connection_form.addRow("Tipo de token:", self.token_type_label)
-
-        self.expiration_label = QLabel("—")
-        connection_form.addRow("Vigencia restante:", self.expiration_label)
-
-        self.last_auth_label = QLabel("—")
-        connection_form.addRow("Última autenticación:", self.last_auth_label)
         root.addWidget(connection_group)
 
         buttons = QHBoxLayout()
@@ -339,7 +313,6 @@ class SunatConfigView(QWidget):
         self.client_secret_input.clear()
         self.environment_combo.setCurrentIndex(0)
         self._has_sunat_config = False
-        self._reset_authentication_status()
 
         empresa_id = self._selected_empresa_id()
         if empresa_id is None:
@@ -373,20 +346,6 @@ class SunatConfigView(QWidget):
                 max(0, self.environment_combo.findData(config.get("ambiente")))
             )
             self.client_id_input.setText(config.get("client_id") or "")
-            self.status_label.setText(
-                "Configuración cargada. Deja vacíos los secretos que quieras conservar."
-            )
-
-    def _reset_authentication_status(self):
-        self.expiration_timer.stop()
-        self._token_expires_at = None
-        self._last_authentication = None
-        self.auth_status_label.setText("●  Sin validar en esta sesión")
-        self.auth_status_label.setStyleSheet(f"color: {MUTED}; font-weight: 700;")
-        self.token_type_label.setText("—")
-        self.expiration_label.setText("—")
-        self.last_auth_label.setText("—")
-        self.test_button.setText("Probar conexión")
 
     def _save_configuration(self):
         empresa_id = self._selected_empresa_id()
@@ -482,8 +441,6 @@ class SunatConfigView(QWidget):
                 self.service_combo.currentData(),
             )
         except SunatApiError as error:
-            self.auth_status_label.setText("●  Autenticación no validada")
-            self.auth_status_label.setStyleSheet(f"color: {RED}; font-weight: 700;")
             self.status_label.setText(f"Conexión no validada: {error}")
             QMessageBox.warning(
                 self, "No se pudo conectar con SUNAT", str(error)
@@ -491,19 +448,6 @@ class SunatConfigView(QWidget):
             return
         finally:
             self.test_button.setEnabled(True)
-
-        expires_in = int(result["vigencia_segundos"])
-        self._token_expires_at = monotonic() + expires_in
-        self._last_authentication = datetime.now()
-        self.auth_status_label.setText("●  Autenticación correcta · Token vigente")
-        self.auth_status_label.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
-        self.token_type_label.setText(result.get("tipo_token", "Bearer"))
-        self.last_auth_label.setText(
-            self._last_authentication.strftime("%d/%m/%Y %H:%M:%S")
-        )
-        self.test_button.setText("Renovar token")
-        self.expiration_timer.start()
-        self._refresh_token_status()
 
         self.status_label.setText(
             f"SUNAT autenticó correctamente el servicio {result['servicio']} "
@@ -515,22 +459,4 @@ class SunatConfigView(QWidget):
             "SUNAT aceptó la autenticación y emitió un token. "
             "El token permanece protegido en la memoria del backend; "
             "su valor no se muestra ni se almacena en el escritorio.",
-        )
-
-    def _refresh_token_status(self):
-        if self._token_expires_at is None:
-            return
-        remaining = max(0, int(self._token_expires_at - monotonic()))
-        if remaining <= 0:
-            self.expiration_timer.stop()
-            self.auth_status_label.setText("●  Token vencido · Requiere renovar")
-            self.auth_status_label.setStyleSheet(f"color: {ORANGE}; font-weight: 700;")
-            self.expiration_label.setText("Vencido")
-            self.test_button.setText("Renovar token")
-            return
-
-        minutes, seconds = divmod(remaining, 60)
-        hours, minutes = divmod(minutes, 60)
-        self.expiration_label.setText(
-            f"{hours:02d}:{minutes:02d}:{seconds:02d}"
         )
