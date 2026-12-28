@@ -10,7 +10,17 @@ class SunatConnectionTestInput(BaseModel):
     clave_sol: SecretStr = Field(min_length=1)
     client_secret: SecretStr = Field(min_length=1)
 
-    @field_validator("usuario_sol", "clave_sol", "client_secret")
+    @field_validator("usuario_sol")
+    @classmethod
+    def validar_usuario_sol(cls, value: SecretStr) -> SecretStr:
+        usuario = value.get_secret_value().strip()
+        if not usuario:
+            raise ValueError("El Usuario SOL es obligatorio.")
+        if any(character.isspace() for character in usuario):
+            raise ValueError("El Usuario SOL no debe contener espacios.")
+        return SecretStr(usuario)
+
+    @field_validator("clave_sol", "client_secret")
     @classmethod
     def validar_secretos_obligatorios(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().strip():
