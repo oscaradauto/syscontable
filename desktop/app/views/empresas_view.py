@@ -155,9 +155,9 @@ class EmpresasView(QWidget):
 
         table_group = QGroupBox("Empresas registradas")
         table_layout = QVBoxLayout(table_group)
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["RUC", "Razón social", "Nombre comercial", "Estado", "ID"]
+            ["RUC", "Razón social", "Estado", "ID"]
         )
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -171,10 +171,9 @@ class EmpresasView(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setColumnHidden(4, True)
+        self.table.setColumnHidden(3, True)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         table_layout.addWidget(self.table)
         table_buttons = QHBoxLayout()
@@ -250,13 +249,12 @@ class EmpresasView(QWidget):
             values = [
                 company.get("ruc", ""),
                 company.get("razon_social", ""),
-                company.get("nombre_comercial") or "",
                 "Activa" if company.get("activo") else "Inactiva",
                 str(company.get("id", "")),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                if column == 4:
+                if column == 3:
                     item.setData(Qt.ItemDataRole.UserRole, company)
                 self.table.setItem(row, column, item)
         self._clear_form()
@@ -271,7 +269,7 @@ class EmpresasView(QWidget):
             self.activate_button.setEnabled(False)
             return
         row = selected[0].row()
-        company = self.table.item(row, 4).data(Qt.ItemDataRole.UserRole)
+        company = self.table.item(row, 3).data(Qt.ItemDataRole.UserRole)
         self._selected_empresa_id = int(company["id"])
         self.ruc_input.setText(company.get("ruc") or "")
         self.razon_social_input.setText(company.get("razon_social") or "")
