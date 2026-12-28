@@ -1,0 +1,83 @@
+name: Build and publish Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify release commit belongs to main
+        shell: pwsh
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release rejected: this tag does not point to a commit integrated into main."
+          }
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set build version
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          python scripts/set_version.py $version
+          "SYSCONTABLE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-desktop.txt
+          pip install pyinstaller
+
+      - name: Build backend executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --name SyscontableBackend --distpath dist/backend --workpath build/backend backend/run_server.py
+
+      - name: Build desktop executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name Syscontable --distpath dist/desktop --workpath build/desktop --add-data "dist/backend/SyscontableBackend.exe;backend" desktop/main.py
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/installer | Out-Null
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/Syscontable.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+
+      - name: Generate SHA-256
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist/installer/Syscontable-Setup-*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer.Name)" | Set-Content -NoNewline "$($installer.FullName).sha256"
+
+      - name: Publish official release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Syscontable official release
+          generate_release_notes: true
+          files: |
+            dist/installer/Syscontable-Setup-*.exe
+            dist/installer/Syscontable-Setup-*.exe.sha256
