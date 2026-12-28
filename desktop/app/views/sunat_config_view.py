@@ -52,12 +52,16 @@ class SunatConfigView(QWidget):
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
-            initial_width = min(820, max(600, int(available.width() * 0.78)))
-            initial_height = min(760, max(450, int(available.height() * 0.86)))
+            initial_width = max(420, min(820, available.width() - 24))
+            initial_height = max(360, min(760, available.height() - 48))
             self.resize(initial_width, initial_height)
+            self.setMinimumSize(
+                min(560, initial_width),
+                min(420, initial_height),
+            )
         else:
             self.resize(820, 700)
-        self.setMinimumSize(560, 420)
+            self.setMinimumSize(560, 420)
         self._apply_theme()
         self._build_ui()
 
