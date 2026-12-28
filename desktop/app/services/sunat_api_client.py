@@ -15,7 +15,7 @@ class SunatApiClient:
     ):
         configured_url = base_url or os.getenv(
             "SYSCONTABLE_API_URL",
-            "http://127.0.0.1:8001",
+            "http://127.0.0.1:8000",
         )
         self.base_url = configured_url.rstrip("/")
         self.timeout = timeout
@@ -95,13 +95,13 @@ class SunatApiClient:
         self,
         empresa_id: int,
         servicio: str,
-        credenciales: dict,
+        credenciales: dict | None = None,
     ) -> dict:
-        """Autentica con SUNAT usando los secretos ingresados en esta sesión."""
+        """Autentica usando secretos guardados; permite reemplazarlos opcionalmente."""
         return self._request(
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",
-            json={"servicio": servicio, **credenciales},
+            json={"servicio": servicio, **(credenciales or {})},
         )
 
     def consultar_periodos_sire(

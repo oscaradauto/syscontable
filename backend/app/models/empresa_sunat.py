@@ -55,3 +55,11 @@ class EmpresaSunat(Base):
             "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
         )
     )
+
+    @property
+    def credenciales_configuradas(self) -> bool:
+        """Indica si existe un Client Secret cifrado en la base de datos."""
+        return bool(
+            self.client_secret_cifrado
+            and self.client_secret_cifrado.strip()
+        )

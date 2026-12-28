@@ -1,29 +1,32 @@
-from sqlalchemy import create_engine
+from sqlalchemy import URL, create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.core.config import settings
 
 
-DATABASE_URL = (
-    f"mysql+pymysql://{settings.DATABASE_USER}:"
-    f"{settings.DATABASE_PASSWORD}@"
-    f"{settings.DATABASE_HOST}:"
-    f"{settings.DATABASE_PORT}/"
-    f"{settings.DATABASE_NAME}"
-    "?charset=utf8mb4"
+# URL.create evita errores cuando la contraseña contiene caracteres
+# reservados de URL, como @, :, /, # o %.
+DATABASE_URL = URL.create(
+    drivername="mysql+pymysql",
+    username=settings.DATABASE_USER,
+    password=settings.DATABASE_PASSWORD,
+    host=settings.DATABASE_HOST,
+    port=settings.DATABASE_PORT,
+    database=settings.DATABASE_NAME,
+    query={"charset": "utf8mb4"},
 )
 
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
     pool_recycle=3600,
-    echo=settings.APP_DEBUG
+    echo=settings.APP_DEBUG,
 )
 
 SessionLocal = sessionmaker(
     autocommit=False,
     autoflush=False,
-    bind=engine
+    bind=engine,
 )
 
 

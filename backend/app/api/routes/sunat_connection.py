@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
@@ -33,21 +33,31 @@ def probar_conexion_sunat(
     try:
         config_service = EmpresaSunatService(db)
         config = config_service.obtener(empresa_id)
-        # Cada intento de conexión debe aportar los tres secretos. Se guardan
-        # cifrados y se reemplazan antes de solicitar un token nuevo.
-        config = config_service.guardar(
-            empresa_id=empresa_id,
-            client_id=config.client_id,
-            usuario_sol=datos.usuario_sol.get_secret_value(),
-            clave_sol=datos.clave_sol.get_secret_value(),
-            client_secret=datos.client_secret.get_secret_value(),
-            ambiente=config.ambiente,
-        )
-        token = SunatOAuthService(db).obtener_token(
+
+        # El Client ID se obtiene de la configuración de la empresa.
+        # Usuario SOL, Clave SOL y Client Secret se ingresan al conectar.
+        oauth_service = SunatOAuthService(db)
+        usuario_sol = datos.usuario_sol.get_secret_value()
+        clave_sol = datos.clave_sol.get_secret_value()
+        client_secret = datos.client_secret.get_secret_value()
+        token = oauth_service.probar_credenciales(
             empresa_id=empresa_id,
             servicio=datos.servicio,
-            force_refresh=True,
+            usuario_sol=usuario_sol,
+            clave_sol=clave_sol,
+            client_secret=client_secret,
         )
+
+        # Guardar las credenciales cifradas únicamente después de autenticar.
+        config_service.guardar(
+            empresa_id=empresa_id,
+            client_id=config.client_id,
+            usuario_sol=usuario_sol,
+            clave_sol=clave_sol,
+            client_secret=client_secret,
+            ambiente=config.ambiente,
+        )
+
         return SunatConnectionTestResponse(
             estado="conectado",
             servicio=datos.servicio,
@@ -55,8 +65,8 @@ def probar_conexion_sunat(
             tipo_token=token.token_type,
             vigencia_segundos=token.expires_in,
             mensaje=(
-                "SUNAT autenticó las credenciales y emitió un token. "
-                "El token no se devuelve al cliente."
+                "SUNAT autenticó correctamente usando las credenciales "
+                "guardadas de forma cifrada. El token no se devuelve al cliente."
             ),
         )
     except LookupError as error:
@@ -83,8 +93,7 @@ def consultar_periodos_sire(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except (SunatApiError, SunatOAuthError) as error:
-        code = error.status_code if isinstance(error, SunatApiError) else error.status_code
-        raise HTTPException(status_code=code, detail=str(error)) from error
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
 
 @router.post(

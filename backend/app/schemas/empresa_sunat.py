@@ -27,6 +27,6 @@ class EmpresaSunatConfigResponse(BaseModel):
     client_id: str
     ambiente: str
     activo: bool
-    credenciales_configuradas: bool = True
+    credenciales_configuradas: bool
     fecha_creacion: datetime
     fecha_actualizacion: datetime
