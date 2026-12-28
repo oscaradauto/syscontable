@@ -91,11 +91,17 @@ class SunatApiClient:
             json=datos,
         )
 
-    def probar_conexion(self, empresa_id: int, servicio: str) -> dict:
+    def probar_conexion(
+        self,
+        empresa_id: int,
+        servicio: str,
+        credenciales: dict,
+    ) -> dict:
+        """Autentica con SUNAT usando los secretos ingresados en esta sesión."""
         return self._request(
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",
-            json={"servicio": servicio},
+            json={"servicio": servicio, **credenciales},
         )
 
     def consultar_periodos_sire(
