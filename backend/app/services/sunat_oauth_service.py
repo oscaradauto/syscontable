@@ -195,7 +195,7 @@ class SunatOAuthService:
     ) -> dict[str, str]:
         token_config = TOKEN_CONFIG[servicio]
         ruc = str(empresa.ruc or "").strip()
-        if not re.fullmatch(r"\\d{11}", ruc):
+        if not re.fullmatch(r"\d{11}", ruc):
             raise ValueError("El RUC de la empresa debe contener exactamente 11 dígitos.")
         try:
             UUID(client_id)
