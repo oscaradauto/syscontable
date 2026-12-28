@@ -335,6 +335,7 @@ class SunatConfigView(QWidget):
         else:
             self._has_sunat_config = True
             self.save_button.setText("Guardar configuración")
+            self.test_button.setEnabled(True)
             self.environment_combo.setCurrentIndex(
                 max(0, self.environment_combo.findData(config.get("ambiente")))
             )
