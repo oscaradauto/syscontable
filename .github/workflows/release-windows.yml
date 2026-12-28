@@ -48,7 +48,7 @@ jobs:
       - name: Build backend executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --name SyscontableBackend --distpath dist/backend --workpath build/backend backend/run_server.py
+          pyinstaller --noconfirm --clean --onefile --collect-all backend --collect-all uvicorn --collect-all fastapi --collect-all sqlalchemy --collect-all pydantic --collect-all pydantic_settings --collect-all pymysql --collect-all cryptography --name SyscontableBackend --distpath dist/backend --workpath build/backend backend/run_server.py
 
       - name: Build desktop executable
         shell: pwsh
