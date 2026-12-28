@@ -46,12 +46,25 @@ def probar_conexion_sunat(
             )
 
         oauth_service = SunatOAuthService(db)
+        usuario_sol = datos.usuario_sol.get_secret_value()
+        clave_sol = datos.clave_sol.get_secret_value()
         token = oauth_service.probar_credenciales(
             empresa_id=empresa_id,
             servicio=datos.servicio,
-            usuario_sol=datos.usuario_sol.get_secret_value(),
-            clave_sol=datos.clave_sol.get_secret_value(),
+            usuario_sol=usuario_sol,
+            clave_sol=clave_sol,
             client_secret=decrypt_secret(client_secret),
+        )
+
+        # Persistir las credenciales SOL únicamente después de autenticar.
+        # guardar() cifra los valores y conserva el Client Secret existente.
+        config_service.guardar(
+            empresa_id=empresa_id,
+            client_id=config.client_id,
+            usuario_sol=usuario_sol,
+            clave_sol=clave_sol,
+            client_secret=None,
+            ambiente=config.ambiente,
         )
 
         return SunatConnectionTestResponse(
