@@ -6,9 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 class EmpresaSunatConfigInput(BaseModel):
     client_id: str = Field(min_length=1, max_length=100)
-    usuario_sol: SecretStr
-    clave_sol: SecretStr
-    client_secret: SecretStr
+    usuario_sol: SecretStr | None = None
+    clave_sol: SecretStr | None = None
+    client_secret: SecretStr | None = None
     ambiente: Literal["beta", "produccion"] = "produccion"
 
     @field_validator("client_id")
