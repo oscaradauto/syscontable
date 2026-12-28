@@ -1,0 +1,110 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from backend.app.schemas.sunat_connection import SunatCpeValidationInput
+from backend.app.services.sunat_api_service import SunatApiService
+
+
+class FakeDatabase:
+    def get(self, _model, _empresa_id):
+        return SimpleNamespace(ruc="20123456789", activo=True)
+
+
+class FakeOAuth:
+    def __init__(self):
+        self.calls = []
+
+    def obtener_token(self, empresa_id, servicio, force_refresh=False):
+        self.calls.append((empresa_id, servicio, force_refresh))
+        token = "token-renovado" if force_refresh else "token-inicial"
+        return SimpleNamespace(access_token=token)
+
+
+class SunatApiServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.service = SunatApiService(FakeDatabase())
+        self.service.oauth = FakeOAuth()
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_consultar_periodos_rce_usa_endpoint_oficial(self, request):
+        request.return_value = Mock(
+            status_code=200,
+            json=lambda: {"numEjercicio": "2026", "lisPeriodos": []},
+        )
+
+        result = self.service.consultar_periodos_sire(7, "rce")
+
+        self.assertEqual(result["numEjercicio"], "2026")
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "GET")
+        self.assertTrue(args[1].endswith("/omisos/080000/periodos"))
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer token-inicial")
+        self.assertIsNone(kwargs["params"])
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_consulta_cpe_envia_numero_ruc_emisor(self, request):
+        request.return_value = Mock(
+            status_code=200,
+            json=lambda: {"success": True, "message": "Aceptado"},
+        )
+        payload = {
+            "numRuc": "20987654321",
+            "codComp": "01",
+            "numeroSerie": "F001",
+            "numero": 123,
+            "fechaEmision": "15/12/2026",
+            "monto": 150.50,
+        }
+
+        result = self.service.validar_comprobante(7, payload)
+
+        self.assertTrue(result["success"])
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "POST")
+        self.assertTrue(args[1].endswith("/20123456789/validarcomprobante"))
+        self.assertEqual(kwargs["json"]["numRuc"], "20987654321")
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_renueva_token_una_vez_si_sunat_responde_401(self, request):
+        request.side_effect = [
+            Mock(status_code=401, json=lambda: {}),
+            Mock(status_code=200, json=lambda: {"success": True}),
+        ]
+
+        result = self.service.validar_comprobante(
+            7,
+            {
+                "numRuc": "20987654321",
+                "codComp": "01",
+                "numeroSerie": "F001",
+                "numero": 123,
+                "fechaEmision": "15/12/2026",
+            },
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(
+            request.call_args_list[1].kwargs["headers"]["Authorization"],
+            "Bearer token-renovado",
+        )
+        self.assertEqual(
+            self.service.oauth.calls,
+            [(7, "consulta_cpe", False), (7, "consulta_cpe", True)],
+        )
+
+    def test_schema_cpe_valida_datos_y_fecha(self):
+        data = SunatCpeValidationInput.model_validate({
+            "numRuc": "20987654321",
+            "codComp": "01",
+            "numeroSerie": "F001",
+            "numero": 123,
+            "fechaEmision": "15/12/2026",
+            "monto": 150.50,
+        })
+        self.assertEqual(data.num_ruc, "20987654321")
+
+
+if __name__ == "__main__":
+    unittest.main()
