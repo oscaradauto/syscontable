@@ -2,6 +2,7 @@ from datetime import datetime
 from time import monotonic
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -47,8 +49,15 @@ class SunatConfigView(QWidget):
         self._last_authentication: datetime | None = None
 
         self.setWindowTitle("Syscontable - Configuración SUNAT")
-        self.resize(820, 760)
-        self.setMinimumSize(700, 650)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            initial_width = min(820, max(600, int(available.width() * 0.78)))
+            initial_height = min(760, max(450, int(available.height() * 0.86)))
+            self.resize(initial_width, initial_height)
+        else:
+            self.resize(820, 700)
+        self.setMinimumSize(560, 420)
         self._apply_theme()
         self._build_ui()
 
@@ -162,9 +171,26 @@ class SunatConfigView(QWidget):
         )
 
     def _build_ui(self):
-        root = QVBoxLayout(self)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll_area.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+        content = QWidget()
+        root = QVBoxLayout(content)
         root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(14)
+        root.setSpacing(12)
+        scroll_area.setWidget(content)
+        outer_layout.addWidget(scroll_area)
 
         header = QHBoxLayout()
         heading = QVBoxLayout()
@@ -226,32 +252,6 @@ class SunatConfigView(QWidget):
         self.environment_combo.addItem("Beta", "beta")
         credentials_form.addRow("Ambiente:", self.environment_combo)
         root.addWidget(credentials_group)
-
-        help_text = QLabel(
-            "Los secretos se envían al backend y se almacenan cifrados. "
-            "Por seguridad, no se recuperan ni se muestran en el escritorio. "
-            "Si ya existe una configuración, deja vacíos los secretos que no "
-            "necesites cambiar; se conservarán cifrados en el backend."
-        )
-        help_text.setObjectName("muted")
-        help_text.setWordWrap(True)
-        root.addWidget(help_text)
-
-        self.config_status_card = QFrame()
-        self.config_status_card.setObjectName("card")
-        config_layout = QVBoxLayout(self.config_status_card)
-        config_layout.setContentsMargins(16, 12, 16, 12)
-        config_layout.setSpacing(5)
-        self.config_status_title = QLabel("Configuración SUNAT")
-        self.config_status_title.setObjectName("statusTitle")
-        self.config_status_detail = QLabel(
-            "Selecciona una empresa para consultar su configuración."
-        )
-        self.config_status_detail.setObjectName("muted")
-        self.config_status_detail.setWordWrap(True)
-        config_layout.addWidget(self.config_status_title)
-        config_layout.addWidget(self.config_status_detail)
-        root.addWidget(self.config_status_card)
 
         connection_group = QGroupBox("Estado de autenticación")
         connection_form = QFormLayout(connection_group)
@@ -339,10 +339,7 @@ class SunatConfigView(QWidget):
 
         empresa_id = self._selected_empresa_id()
         if empresa_id is None:
-            self.config_status_title.setText("Sin empresa seleccionada")
-            self.config_status_detail.setText(
-                "Selecciona una empresa activa para continuar."
-            )
+            self.status_label.setText("Selecciona una empresa activa para continuar.")
             self.save_button.setText("Guardar configuración")
             self.save_button.setEnabled(False)
             self.test_button.setEnabled(False)
@@ -350,16 +347,11 @@ class SunatConfigView(QWidget):
 
         self.save_button.setEnabled(True)
         self.test_button.setEnabled(False)
-        self.config_status_title.setText("Consultando configuración SUNAT...")
-        self.config_status_detail.setText(
-            "Verificando si esta empresa ya tiene credenciales registradas."
-        )
+        self.status_label.setText("Consultando configuración SUNAT...")
         try:
             config = self.api.obtener_configuracion(empresa_id)
         except SunatApiError as error:
-            self.config_status_title.setText("No se pudo consultar la configuración")
-            self.config_status_detail.setText(str(error))
-            self.status_label.setText(str(error))
+            self.status_label.setText(f"No se pudo consultar la configuración: {error}")
             self.save_button.setEnabled(False)
             self.test_button.setEnabled(False)
             return
@@ -367,10 +359,8 @@ class SunatConfigView(QWidget):
         if config is None:
             self._has_sunat_config = False
             self.save_button.setText("Guardar configuración")
-            self.config_status_title.setText("○  Sin configuración SUNAT")
-            self.config_status_title.setStyleSheet(f"color: {ORANGE}; font-weight: 700;")
-            self.config_status_detail.setText(
-                "Esta empresa todavía no tiene credenciales SUNAT guardadas."
+            self.status_label.setText(
+                "Empresa sin configuración SUNAT. Completa los datos y guarda."
             )
         else:
             self._has_sunat_config = True
@@ -378,21 +368,9 @@ class SunatConfigView(QWidget):
             self.environment_combo.setCurrentIndex(
                 max(0, self.environment_combo.findData(config.get("ambiente")))
             )
-            self.config_status_title.setText("✓  Configuración SUNAT existente")
-            self.config_status_title.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
-            updated_at = config.get("fecha_actualizacion")
-            updated_text = (
-                updated_at.replace("T", " ")[:19]
-                if updated_at
-                else "fecha no disponible"
-            )
-            self.config_status_detail.setText(
-                "La empresa ya tiene una configuración guardada. "
-                "Client ID y ambiente se han cargado. Los secretos permanecen ocultos; "
-                "deja sus campos vacíos para conservarlos. "
-                f"Ambiente: {config.get('ambiente', 'no definido')}. "
-                f"Última actualización: {updated_text}. "
-                "Puedes probar la conexión o actualizar las credenciales."
+            self.client_id_input.setText(config.get("client_id") or "")
+            self.status_label.setText(
+                "Configuración cargada. Deja vacíos los secretos que quieras conservar."
             )
 
     def _reset_authentication_status(self):
@@ -463,12 +441,9 @@ class SunatConfigView(QWidget):
         self.clave_sol_input.clear()
         self.client_secret_input.clear()
         self._reset_authentication_status()
-        self.save_button.setText("Actualizar configuración")
-        self.config_status_title.setText("✓  Configuración SUNAT guardada")
-        self.config_status_title.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
-        self.config_status_detail.setText(
-            "Las credenciales están guardadas y cifradas en el backend. "
-            "Puedes probar la conexión cuando quieras."
+        self.save_button.setText("Guardar configuración")
+        self.status_label.setText(
+            "Configuración guardada. Ya puedes probar la conexión."
         )
         message = (
             "La configuración SUNAT se actualizó correctamente."
