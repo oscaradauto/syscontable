@@ -187,14 +187,7 @@ class SunatConfigView(QWidget):
         heading = QVBoxLayout()
         title = QLabel("Configuración de conexión SUNAT")
         title.setObjectName("pageTitle")
-        subtitle = QLabel(
-            "Administra las credenciales y valida la autenticación "
-            "de cada empresa."
-        )
-        subtitle.setObjectName("subtitle")
-        subtitle.setWordWrap(True)
         heading.addWidget(title)
-        heading.addWidget(subtitle)
         header.addLayout(heading)
         header.addStretch()
         self.header_badge = QLabel("●  SERVICIOS SUNAT")
@@ -324,7 +317,7 @@ class SunatConfigView(QWidget):
 
         self.save_button.setEnabled(True)
         self.test_button.setEnabled(False)
-        self.status_label.setText("Consultando configuración SUNAT...")
+        self.status_label.clear()
         try:
             config = self.api.obtener_configuracion(empresa_id)
         except SunatApiError as error:
