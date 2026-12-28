@@ -31,7 +31,18 @@ def probar_conexion_sunat(
     db: Session = Depends(get_db),
 ):
     try:
-        config = EmpresaSunatService(db).obtener(empresa_id)
+        config_service = EmpresaSunatService(db)
+        config = config_service.obtener(empresa_id)
+        # Cada intento de conexión debe aportar los tres secretos. Se guardan
+        # cifrados y se reemplazan antes de solicitar un token nuevo.
+        config = config_service.guardar(
+            empresa_id=empresa_id,
+            client_id=config.client_id,
+            usuario_sol=datos.usuario_sol.get_secret_value(),
+            clave_sol=datos.clave_sol.get_secret_value(),
+            client_secret=datos.client_secret.get_secret_value(),
+            ambiente=config.ambiente,
+        )
         token = SunatOAuthService(db).obtener_token(
             empresa_id=empresa_id,
             servicio=datos.servicio,
