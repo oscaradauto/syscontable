@@ -59,7 +59,11 @@ class EmpresaSunat(Base):
     @property
     def credenciales_configuradas(self) -> bool:
         """Indica si existe un Client Secret cifrado en la base de datos."""
-        return bool(
-            self.client_secret_cifrado
-            and self.client_secret_cifrado.strip()
+        return all(
+            value and value.strip()
+            for value in (
+                self.usuario_sol_cifrado,
+                self.clave_sol_cifrada,
+                self.client_secret_cifrado,
+            )
         )
