@@ -34,25 +34,49 @@ def probar_conexion_sunat(
         config_service = EmpresaSunatService(db)
         config = config_service.obtener(empresa_id)
 
-        # Primero se validan las credenciales nuevas contra SUNAT. No se
-        # modifica la configuración persistida si la autenticación falla.
-        token = SunatOAuthService(db).probar_credenciales(
-            empresa_id=empresa_id,
-            servicio=datos.servicio,
-            usuario_sol=datos.usuario_sol.get_secret_value(),
-            clave_sol=datos.clave_sol.get_secret_value(),
-            client_secret=datos.client_secret.get_secret_value(),
+        oauth_service = SunatOAuthService(db)
+        supplied = (
+            datos.usuario_sol,
+            datos.clave_sol,
+            datos.client_secret,
         )
+        if any(supplied) and not all(supplied):
+            raise ValueError(
+                "Para reemplazar credenciales debes proporcionar Usuario SOL, "
+                "Clave SOL y Client Secret. Si ya están guardadas, deja los "
+                "tres campos vacíos para reutilizarlas."
+            )
 
-        # Solo después de recibir un token válido se reemplazan los secretos.
-        config = config_service.guardar(
-            empresa_id=empresa_id,
-            client_id=config.client_id,
-            usuario_sol=datos.usuario_sol.get_secret_value(),
-            clave_sol=datos.clave_sol.get_secret_value(),
-            client_secret=datos.client_secret.get_secret_value(),
-            ambiente=config.ambiente,
-        )
+        if all(supplied):
+            # Permite validar y reemplazar credenciales cuando el usuario
+            # decide actualizarlas explícitamente.
+            usuario_sol = datos.usuario_sol.get_secret_value().strip()
+            clave_sol = datos.clave_sol.get_secret_value()
+            client_secret = datos.client_secret.get_secret_value()
+            token = oauth_service.probar_credenciales(
+                empresa_id=empresa_id,
+                servicio=datos.servicio,
+                usuario_sol=usuario_sol,
+                clave_sol=clave_sol,
+                client_secret=client_secret,
+            )
+            config = config_service.guardar(
+                empresa_id=empresa_id,
+                client_id=config.client_id,
+                usuario_sol=usuario_sol,
+                clave_sol=clave_sol,
+                client_secret=client_secret,
+                ambiente=config.ambiente,
+            )
+        else:
+            # Sin secretos en la petición: el backend descifra y reutiliza
+            # las credenciales persistidas, sin exponerlas al escritorio.
+            token = oauth_service.obtener_token(
+                empresa_id=empresa_id,
+                servicio=datos.servicio,
+                force_refresh=True,
+            )
+
         return SunatConnectionTestResponse(
             estado="conectado",
             servicio=datos.servicio,
@@ -60,9 +84,8 @@ def probar_conexion_sunat(
             tipo_token=token.token_type,
             vigencia_segundos=token.expires_in,
             mensaje=(
-                "SUNAT autenticó las credenciales y emitió un token. "
-                "La configuración se guardó cifrada y el token no se "
-                "devuelve al cliente."
+                "SUNAT autenticó correctamente usando las credenciales "
+                "guardadas de forma cifrada. El token no se devuelve al cliente."
             ),
         )
     except LookupError as error:
