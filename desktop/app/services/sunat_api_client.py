@@ -95,13 +95,13 @@ class SunatApiClient:
         self,
         empresa_id: int,
         servicio: str,
-        credenciales: dict,
+        credenciales: dict | None = None,
     ) -> dict:
-        """Autentica con SUNAT usando los secretos ingresados en esta sesión."""
+        """Autentica usando secretos guardados; permite reemplazarlos opcionalmente."""
         return self._request(
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",
-            json={"servicio": servicio, **credenciales},
+            json={"servicio": servicio, **(credenciales or {})},
         )
 
     def consultar_periodos_sire(
