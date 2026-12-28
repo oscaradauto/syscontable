@@ -4,6 +4,7 @@ import re
 from threading import Lock
 from time import monotonic
 from typing import Literal
+from uuid import UUID
 
 import requests
 from sqlalchemy.orm import Session
@@ -193,6 +194,15 @@ class SunatOAuthService:
         clave_sol: str | None,
     ) -> dict[str, str]:
         token_config = TOKEN_CONFIG[servicio]
+        ruc = str(empresa.ruc or "").strip()
+        if not re.fullmatch(r"\\d{11}", ruc):
+            raise ValueError("El RUC de la empresa debe contener exactamente 11 dígitos.")
+        try:
+            UUID(client_id)
+        except (ValueError, TypeError, AttributeError) as error:
+            raise ValueError("El Client ID SUNAT no tiene un formato UUID válido.") from error
+        if not client_secret or not client_secret.strip():
+            raise ValueError("El Client Secret SUNAT es obligatorio.")
         payload = {
             "grant_type": token_config["grant_type"],
             "scope": token_config["scope"],
@@ -200,11 +210,12 @@ class SunatOAuthService:
             "client_secret": client_secret,
         }
         if token_config["requires_sol"]:
-            if not usuario_sol or not clave_sol:
-                raise ValueError(
-                    "El servicio seleccionado requiere Usuario SOL y Clave SOL."
-                )
-            payload["username"] = f"{empresa.ruc}{usuario_sol}"
+            usuario_normalizado = (usuario_sol or "").strip()
+            if not usuario_normalizado or any(c.isspace() for c in usuario_normalizado):
+                raise ValueError("El Usuario SOL es obligatorio y no debe contener espacios.")
+            if not clave_sol or not clave_sol.strip():
+                raise ValueError("La Clave SOL es obligatoria.")
+            payload["username"] = f"{ruc}{usuario_normalizado}"
             payload["password"] = clave_sol
         return payload
 
