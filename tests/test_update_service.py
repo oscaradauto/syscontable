@@ -29,6 +29,7 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertFalse(result["available"])
         self.assertIn("Todavía no hay", result["message"])
 
+    @patch("desktop.app.services.update_service.VERSION", "1.0.2")
     @patch("desktop.app.services.update_service.requests.get")
     def test_detects_new_stable_release(self, get):
         installer_name = "Syscontable-Setup-1.0.3.exe"
