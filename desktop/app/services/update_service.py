@@ -155,6 +155,9 @@ def download_verified_installer(update: dict) -> Path:
                         raise UpdateError("El instalador supera el tamaño máximo permitido.")
                     digest.update(chunk)
                     output.write(chunk)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
         finally:
             installer_response.close()
 
