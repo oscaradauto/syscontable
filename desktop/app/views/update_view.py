@@ -119,7 +119,7 @@ class UpdateView(QWidget):
         self._latest_update = result if result.get("available") else None
         self.status.setText(result["message"])
         if result.get("release_url"):
-            self.status.setText(result["message"] + "\\n" + result["release_url"])
+            self.status.setText(result["message"] + "\n" + result["release_url"])
         self.install_button.setEnabled(self._latest_update is not None)
 
     def _install(self):
