@@ -1,4 +1,11 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# El escritorio inicia el backend con cwd en la carpeta de instalación.
+# En desarrollo, cwd normalmente es la raíz del repositorio.
+ENV_FILE = Path.cwd() / ".env"
 
 
 class Settings(BaseSettings):
@@ -23,9 +30,9 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=ENV_FILE,
         env_file_encoding="utf-8",
-        extra="ignore"
+        extra="ignore",
     )
 
 
