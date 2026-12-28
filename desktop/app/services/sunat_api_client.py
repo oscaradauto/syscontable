@@ -97,3 +97,32 @@ class SunatApiClient:
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",
             json={"servicio": servicio},
         )
+
+
+    def listar_todas_empresas(self) -> list[dict]:
+        """Lista empresas activas e inactivas para administración."""
+        return self._request(
+            "GET",
+            "/api/v1/empresas/",
+            params={"skip": 0, "limit": 500},
+        )
+
+    def crear_empresa(self, datos: dict) -> dict:
+        return self._request(
+            "POST",
+            "/api/v1/empresas/",
+            json=datos,
+        )
+
+    def actualizar_empresa(self, empresa_id: int, datos: dict) -> dict:
+        return self._request(
+            "PUT",
+            f"/api/v1/empresas/{empresa_id}",
+            json=datos,
+        )
+
+    def desactivar_empresa(self, empresa_id: int) -> dict:
+        return self._request(
+            "PATCH",
+            f"/api/v1/empresas/{empresa_id}/desactivar",
+        )
