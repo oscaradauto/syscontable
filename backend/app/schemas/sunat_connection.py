@@ -6,9 +6,23 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 class SunatConnectionTestInput(BaseModel):
     servicio: Literal["sire", "gre", "consulta_cpe"]
-    usuario_sol: SecretStr | None = None
-    clave_sol: SecretStr | None = None
-    client_secret: SecretStr | None = None
+    usuario_sol: SecretStr = Field(min_length=1)
+    clave_sol: SecretStr = Field(min_length=1)
+
+    @field_validator("usuario_sol")
+    @classmethod
+    def validar_usuario_sol(cls, value: SecretStr) -> SecretStr:
+        usuario = value.get_secret_value().strip()
+        if not usuario or any(character.isspace() for character in usuario):
+            raise ValueError("El Usuario SOL es obligatorio y no debe contener espacios.")
+        return SecretStr(usuario)
+
+    @field_validator("clave_sol")
+    @classmethod
+    def validar_clave_sol(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("La Clave SOL es obligatoria.")
+        return value
 
 
 
