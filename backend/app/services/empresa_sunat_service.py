@@ -47,18 +47,9 @@ class EmpresaSunatService:
         config = self.repository.get_by_empresa_id(empresa_id)
         is_new = config is None
         if is_new:
-            missing = [
-                name for name, value in (
-                    ("Usuario SOL", usuario_sol),
-                    ("Clave SOL", clave_sol),
-                    ("Client Secret", client_secret),
-                ) if not value or not value.strip()
-            ]
-            if missing:
+            if not client_secret or not client_secret.strip():
                 raise ValueError(
-                    "Para crear la configuración debes completar: "
-                    + ", ".join(missing)
-                    + "."
+                    "Para crear la configuración debes completar el Client Secret."
                 )
             config = EmpresaSunat(empresa_id=empresa_id)
 
