@@ -99,7 +99,7 @@ class SunatWorkspaceView(QWidget):
         side.setContentsMargins(14, 22, 14, 16)
         side.setSpacing(9)
 
-        brand = QLabel("SYSCONTABLE")
+        brand = QLabel("SYSCONTABLE  v1.0")
         brand.setObjectName("brand")
         side.addWidget(brand)
         caption = QLabel("CENTRO DE SERVICIOS SUNAT")
@@ -138,7 +138,7 @@ class SunatWorkspaceView(QWidget):
         company.setStyleSheet("font-weight: 700;")
         top.addWidget(company)
         top.addStretch()
-        connected = QLabel("●  SIRE AUTENTICADO")
+        connected = QLabel("●  SIRE AUTENTICADO  ·  v1.0")
         connected.setObjectName("connected")
         top.addWidget(connected)
         main.addWidget(topbar)
