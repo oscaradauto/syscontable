@@ -93,6 +93,11 @@ class SunatOAuthService:
             raise LookupError(
                 "La empresa no tiene una configuración SUNAT activa."
             )
+        if config.ambiente != "produccion":
+            raise ValueError(
+                "La API REST configurada utiliza el ambiente de producción. "
+                "No se puede validar una conexión Beta con estos endpoints."
+            )
 
         cache_key = (empresa_id, servicio, config.client_id)
         if not force_refresh:
