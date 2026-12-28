@@ -1,3 +1,5 @@
+import os
+
 import requests
 
 
@@ -8,10 +10,14 @@ class SunatApiError(RuntimeError):
 class SunatApiClient:
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:8000",
+        base_url: str | None = None,
         timeout: int = 20,
     ):
-        self.base_url = base_url.rstrip("/")
+        configured_url = base_url or os.getenv(
+            "SYSCONTABLE_API_URL",
+            "http://127.0.0.1:8001",
+        )
+        self.base_url = configured_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
 
@@ -26,7 +32,7 @@ class SunatApiClient:
         except requests.RequestException as error:
             raise SunatApiError(
                 "No fue posible comunicarse con Syscontable. "
-                "Verifica que el backend esté iniciado."
+                f"Verifica que el backend esté iniciado en {self.base_url}."
             ) from error
 
         try:
