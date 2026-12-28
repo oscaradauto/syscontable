@@ -50,14 +50,14 @@ class SunatOAuthCredentialTests(unittest.TestCase):
 
         self.assertEqual(token.access_token, "token-de-prueba")
         self.assertEqual(token.expires_in, 3600)
-        _, kwargs = post.call_args
+        args, kwargs = post.call_args
         self.assertEqual(kwargs["data"]["username"], "20123456789usuario-sol")
         self.assertEqual(kwargs["data"]["password"], "clave-sol")
         self.assertEqual(kwargs["data"]["client_secret"], "client-secret")
         self.assertEqual(kwargs["data"]["grant_type"], "password")
         self.assertEqual(kwargs["data"]["scope"], "https://api-sire.sunat.gob.pe")
         self.assertEqual(kwargs["headers"]["Content-Type"], "application/x-www-form-urlencoded")
-        self.assertTrue(kwargs["url"].endswith("/clientessol/59e76bb0-8fb2-4fe4-997b-cda9e54739d4/oauth2/token/"))
+        self.assertTrue(args[0].endswith("/clientessol/59e76bb0-8fb2-4fe4-997b-cda9e54739d4/oauth2/token/"))
 
     def test_rechaza_ruc_con_formato_invalido_antes_de_llamar_sunat(self):
         self.db.get = lambda _model, _empresa_id: SimpleNamespace(ruc="123", activo=True)
