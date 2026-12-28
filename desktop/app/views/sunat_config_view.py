@@ -208,17 +208,17 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Client ID:", self.client_id_input)
 
         self.usuario_sol_input = QLineEdit()
-        self.usuario_sol_input.setPlaceholderText("Usuario SOL")
+        self.usuario_sol_input.setPlaceholderText("Usuario SOL (se conserva si lo dejas vacío)")
         credentials_form.addRow("Usuario SOL:", self.usuario_sol_input)
 
         self.clave_sol_input = QLineEdit()
         self.clave_sol_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.clave_sol_input.setPlaceholderText("Clave SOL")
+        self.clave_sol_input.setPlaceholderText("Clave SOL (se conserva si la dejas vacía)")
         credentials_form.addRow("Clave SOL:", self.clave_sol_input)
 
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.client_secret_input.setPlaceholderText("Client Secret")
+        self.client_secret_input.setPlaceholderText("Client Secret (se conserva si lo dejas vacío)")
         credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.environment_combo = QComboBox()
@@ -230,8 +230,8 @@ class SunatConfigView(QWidget):
         help_text = QLabel(
             "Los secretos se envían al backend y se almacenan cifrados. "
             "Por seguridad, no se recuperan ni se muestran en el escritorio. "
-            "Para actualizar la configuración debes ingresar nuevamente "
-            "los cuatro valores."
+            "Si ya existe una configuración, deja vacíos los secretos que no "
+            "necesites cambiar; se conservarán cifrados en el backend."
         )
         help_text.setObjectName("muted")
         help_text.setWordWrap(True)
@@ -349,7 +349,7 @@ class SunatConfigView(QWidget):
             return
 
         self.save_button.setEnabled(True)
-        self.test_button.setEnabled(True)
+        self.test_button.setEnabled(False)
         self.config_status_title.setText("Consultando configuración SUNAT...")
         self.config_status_detail.setText(
             "Verificando si esta empresa ya tiene credenciales registradas."
@@ -360,6 +360,8 @@ class SunatConfigView(QWidget):
             self.config_status_title.setText("No se pudo consultar la configuración")
             self.config_status_detail.setText(str(error))
             self.status_label.setText(str(error))
+            self.save_button.setEnabled(False)
+            self.test_button.setEnabled(False)
             return
 
         if config is None:
@@ -372,7 +374,7 @@ class SunatConfigView(QWidget):
             )
         else:
             self._has_sunat_config = True
-            self.save_button.setText("Actualizar configuración")
+            self.save_button.setText("Guardar configuración")
             self.environment_combo.setCurrentIndex(
                 max(0, self.environment_combo.findData(config.get("ambiente")))
             )
@@ -386,6 +388,8 @@ class SunatConfigView(QWidget):
             )
             self.config_status_detail.setText(
                 "La empresa ya tiene una configuración guardada. "
+                "Client ID y ambiente se han cargado. Los secretos permanecen ocultos; "
+                "deja sus campos vacíos para conservarlos. "
                 f"Ambiente: {config.get('ambiente', 'no definido')}. "
                 f"Última actualización: {updated_text}. "
                 "Puedes probar la conexión o actualizar las credenciales."
@@ -413,14 +417,19 @@ class SunatConfigView(QWidget):
 
         values = {
             "client_id": self.client_id_input.text().strip(),
-            "usuario_sol": self.usuario_sol_input.text().strip(),
-            "clave_sol": self.clave_sol_input.text(),
-            "client_secret": self.client_secret_input.text(),
+            "usuario_sol": self.usuario_sol_input.text().strip() or None,
+            "clave_sol": self.clave_sol_input.text() or None,
+            "client_secret": self.client_secret_input.text() or None,
         }
-        if not all(values.values()):
+        if not values["client_id"] or (
+            not self._has_sunat_config
+            and not all(values[key] for key in ("usuario_sol", "clave_sol", "client_secret"))
+        ):
             QMessageBox.warning(
                 self, "Datos incompletos",
-                "Completa Client ID, Usuario SOL, Clave SOL y Client Secret.",
+                "Para una configuración nueva completa Client ID, Usuario SOL, "
+                "Clave SOL y Client Secret. Si ya existe, basta con Client ID "
+                "y puedes dejar vacíos los secretos que quieras conservar.",
             )
             return
 
