@@ -126,3 +126,9 @@ class SunatApiClient:
             "PATCH",
             f"/api/v1/empresas/{empresa_id}/desactivar",
         )
+
+    def activar_empresa(self, empresa_id: int) -> dict:
+        return self._request(
+            "PATCH",
+            f"/api/v1/empresas/{empresa_id}/activar",
+        )
