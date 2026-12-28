@@ -43,6 +43,15 @@ class SunatApiServiceTests(unittest.TestCase):
         self.assertIsNone(kwargs["params"])
 
     @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_consultar_periodos_acepta_respuesta_en_lista(self, request):
+        periodos = [{"perTributario": "202601", "codEstado": "1"}]
+        request.return_value = Mock(status_code=200, json=lambda: periodos)
+
+        result = self.service.consultar_periodos_sire(7, "rvie")
+
+        self.assertEqual(result, periodos)
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
     def test_consulta_cpe_envia_numero_ruc_emisor(self, request):
         request.return_value = Mock(
             status_code=200,
