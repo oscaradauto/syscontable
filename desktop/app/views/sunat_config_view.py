@@ -232,8 +232,7 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.environment_combo = QComboBox()
-        self.environment_combo.addItem("Producción", "produccion")
-        self.environment_combo.addItem("Beta", "beta")
+        self.environment_combo.addItem("Producción (API oficial SUNAT)", "produccion")
         credentials_form.addRow("Ambiente:", self.environment_combo)
         root.addWidget(credentials_group)
 
