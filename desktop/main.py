@@ -15,12 +15,12 @@ class SyscontableWindow(QWidget):
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
-            width = max(640, min(1100, available.width() - 24))
-            height = max(480, min(850, available.height() - 48))
+            width = max(640, min(900, int(available.width() * 0.85)))
+            height = max(480, min(800, available.height() - 48))
             self.resize(width, height)
             self.setMinimumSize(min(640, width), min(480, height))
         else:
-            self.resize(1000, 760)
+            self.resize(900, 740)
 
         self.setStyleSheet(
             """
