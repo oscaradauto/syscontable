@@ -200,21 +200,21 @@ class EmpresasView(QWidget):
         self.ruc_input = QLineEdit()
         self.ruc_input.setMaxLength(11)
         self.ruc_input.setPlaceholderText("RUC de 11 dígitos")
-        form.addRow("RUC:", self.ruc_input)
+        form.addRow("RUC *:", self.ruc_input)
         self.razon_social_input = QLineEdit()
         self.razon_social_input.setMaxLength(200)
-        form.addRow("Razón social:", self.razon_social_input)
+        form.addRow("Razón social *:", self.razon_social_input)
         self.nombre_comercial_input = QLineEdit()
         self.nombre_comercial_input.setMaxLength(200)
-        form.addRow("Nombre comercial:", self.nombre_comercial_input)
+        form.addRow("Nombre comercial *:", self.nombre_comercial_input)
         self.direccion_input = QLineEdit()
         self.direccion_input.setMaxLength(250)
-        form.addRow("Dirección:", self.direccion_input)
+        form.addRow("Dirección *:", self.direccion_input)
         self.email_input = QLineEdit()
-        form.addRow("Correo electrónico:", self.email_input)
+        form.addRow("Correo electrónico *:", self.email_input)
         self.telefono_input = QLineEdit()
         self.telefono_input.setMaxLength(20)
-        form.addRow("Teléfono:", self.telefono_input)
+        form.addRow("Teléfono *:", self.telefono_input)
         root.addWidget(form_group)
 
         actions = QHBoxLayout()
@@ -317,11 +317,25 @@ class EmpresasView(QWidget):
 
     def _save_company(self):
         data = self._company_payload()
-        if not data["ruc"] or not data["razon_social"]:
+        campos_obligatorios = {
+            "RUC": data["ruc"],
+            "razón social": data["razon_social"],
+            "nombre comercial": data["nombre_comercial"],
+            "dirección": data["direccion"],
+            "correo electrónico": data["email"],
+            "teléfono": data["telefono"],
+        }
+        faltantes = [
+            nombre for nombre, valor in campos_obligatorios.items()
+            if not valor
+        ]
+        if faltantes:
             QMessageBox.warning(
                 self,
                 "Datos obligatorios",
-                "Ingresa el RUC y la razón social de la empresa.",
+                "Completa los siguientes campos obligatorios: "
+                + ", ".join(faltantes)
+                + ".",
             )
             return
         try:
