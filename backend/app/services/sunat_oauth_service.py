@@ -220,16 +220,21 @@ class SunatOAuthService:
             f"{SUNAT_TOKEN_URL}/{token_config['path']}/"
             f"{client_id}/oauth2/token/"
         )
-        # Diagnóstico temporal: nunca registrar client_secret, password ni token.
-        logger.info(
+        # Diagnóstico temporal: nunca registrar credenciales SOL, secretos ni tokens.
+        username = payload.get("username")
+        logger.warning(
             "SUNAT OAuth request: servicio=%s, endpoint=%s, client_id=%s, "
-            "grant_type=%s, scope=%s, username=%s, campos=%s",
+            "grant_type=%s, scope=%s, username_presente=%s, "
+            "username_longitud=%s, username_sin_espacios=%s, campos=%s",
             servicio,
             token_url,
             client_id,
             payload.get("grant_type"),
             payload.get("scope"),
-            payload.get("username", "[no aplica]"),
+            username is not None,
+            len(username) if username is not None else 0,
+            not any(character.isspace() for character in username)
+            if username is not None else True,
             ",".join(sorted(payload.keys())),
         )
         try:
