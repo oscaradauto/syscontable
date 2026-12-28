@@ -227,17 +227,17 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Client ID:", self.client_id_input)
 
         self.usuario_sol_input = QLineEdit()
-        self.usuario_sol_input.setPlaceholderText("Usuario SOL (se conserva si lo dejas vacío)")
+        self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL para cada conexión")
         credentials_form.addRow("Usuario SOL:", self.usuario_sol_input)
 
         self.clave_sol_input = QLineEdit()
         self.clave_sol_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.clave_sol_input.setPlaceholderText("Clave SOL (se conserva si la dejas vacía)")
+        self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL para cada conexión")
         credentials_form.addRow("Clave SOL:", self.clave_sol_input)
 
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.client_secret_input.setPlaceholderText("Client Secret (se conserva si lo dejas vacío)")
+        self.client_secret_input.setPlaceholderText("Ingresa tu Client Secret para cada conexión")
         credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.environment_combo = QComboBox()
@@ -422,9 +422,63 @@ class SunatConfigView(QWidget):
             )
             return
 
+        # Por seguridad, cada autenticación exige volver a ingresar los tres
+        # secretos. Nunca se reutilizan silenciosamente los valores guardados.
+        credentials = {
+            "usuario_sol": self.usuario_sol_input.text().strip(),
+            "clave_sol": self.clave_sol_input.text(),
+            "client_secret": self.client_secret_input.text(),
+        }
+        missing = [
+            label
+            for key, label in (
+                ("usuario_sol", "Usuario SOL"),
+                ("clave_sol", "Clave SOL"),
+                ("client_secret", "Client Secret"),
+            )
+            if not credentials[key]
+        ]
+        if missing:
+            QMessageBox.warning(
+                self,
+                "Credenciales requeridas",
+                "Para conectar con SUNAT debes ingresar nuevamente: "
+                + ", ".join(missing)
+                + ".",
+            )
+            self.status_label.setText(
+                "Conexión cancelada: faltan credenciales obligatorias."
+            )
+            return
+
+        client_id = self.client_id_input.text().strip()
+        if not client_id:
+            QMessageBox.warning(
+                self,
+                "Client ID requerido",
+                "La configuración no tiene un Client ID. Completa y guarda "
+                "la configuración antes de conectar.",
+            )
+            return
+
         self.test_button.setEnabled(False)
-        self.status_label.setText("Conectando con SUNAT...")
+        self.save_button.setEnabled(False)
+        self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
+            # Se actualizan las credenciales cifradas antes de autenticar.
+            # El endpoint de prueba nunca recibe ni devuelve el token al cliente.
+            self.api.guardar_configuracion(
+                empresa_id,
+                {
+                    "client_id": client_id,
+                    **credentials,
+                    "ambiente": self.environment_combo.currentData(),
+                },
+            )
+            self.usuario_sol_input.clear()
+            self.clave_sol_input.clear()
+            self.client_secret_input.clear()
+
             # La primera validación abre el espacio SUNAT mediante SIRE.
             result = self.api.probar_conexion(empresa_id, "sire")
         except SunatApiError as error:
@@ -435,6 +489,7 @@ class SunatConfigView(QWidget):
             return
         finally:
             self.test_button.setEnabled(True)
+            self.save_button.setEnabled(True)
 
         self.status_label.setText(
             f"SUNAT autenticó correctamente el servicio {result['servicio']} "
