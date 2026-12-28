@@ -227,17 +227,17 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Client ID:", self.client_id_input)
 
         self.usuario_sol_input = QLineEdit()
-        self.usuario_sol_input.setPlaceholderText("Se guarda cifrado; no necesitas ingresarlo para conectar")
+        self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL al conectar")
         credentials_form.addRow("Usuario SOL:", self.usuario_sol_input)
 
         self.clave_sol_input = QLineEdit()
         self.clave_sol_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.clave_sol_input.setPlaceholderText("Se guarda cifrada; no necesitas ingresarla para conectar")
+        self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL al conectar")
         credentials_form.addRow("Clave SOL:", self.clave_sol_input)
 
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.client_secret_input.setPlaceholderText("Se guarda cifrado; no necesitas ingresarlo para conectar")
+        self.client_secret_input.setPlaceholderText("Client Secret de la aplicación SUNAT")
         credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.environment_combo = QComboBox()
@@ -363,19 +363,16 @@ class SunatConfigView(QWidget):
 
         values = {
             "client_id": self.client_id_input.text().strip(),
-            "usuario_sol": self.usuario_sol_input.text().strip() or None,
-            "clave_sol": self.clave_sol_input.text() or None,
+            # Las credenciales SOL se solicitan al conectar, no al configurar.
             "client_secret": self.client_secret_input.text() or None,
         }
         if not values["client_id"] or (
-            not self._has_sunat_config
-            and not all(values[key] for key in ("usuario_sol", "clave_sol", "client_secret"))
+            not self._has_sunat_config and not values["client_secret"]
         ):
             QMessageBox.warning(
                 self, "Datos incompletos",
-                "Para una configuración nueva completa Client ID, Usuario SOL, "
-                "Clave SOL y Client Secret. Si ya existe, basta con Client ID "
-                "y puedes dejar vacíos los secretos que quieras conservar.",
+                "Para configurar SUNAT ingresa el Client ID y el Client Secret. "
+                "El Usuario SOL y la Clave SOL se solicitarán al conectar.",
             )
             return
 
