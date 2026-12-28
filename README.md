@@ -123,3 +123,26 @@ Ejecutar las pruebas unitarias de configuración OAuth:
 - Usar HTTPS y una clave Fernet protegida en despliegues reales.
 - La caché de tokens es local al proceso backend; con varios workers cada proceso mantiene su propia caché.
 - La API todavía no tiene autenticación de usuarios; mantener el backend accesible solo desde el entorno local hasta completar el Módulo 2.
+
+
+## Instalador y actualizaciones oficiales de Windows
+
+La aplicación incluye una opción **Actualizar sistema** que consulta la última versión estable publicada en GitHub Releases. No consulta ramas de desarrollo ni descarga código fuente de Git.
+
+- El instalador de Windows se genera con PyInstaller e Inno Setup 6.
+- El paquete incluye la aplicación de escritorio y la API local.
+- La API local se inicia junto con la aplicación instalada y se cierra al salir.
+- La configuración local se conserva en el archivo .env de la carpeta de instalación.
+- Antes de instalar una actualización, el escritorio descarga el instalador y valida su SHA-256.
+- El workflow de publicación solo acepta tags vX.Y.Z cuyo commit ya sea antecesor de main.
+- Los cambios de ramas de trabajo no se ofrecen hasta integrarse en main y publicarse como una versión estable.
+
+### Generar un instalador local
+
+En Windows, instala Inno Setup 6 y ejecuta el script scripts/build-windows.ps1 desde la raíz del repositorio. El instalador se genera en dist/installer.
+
+### Publicar una versión oficial
+
+Después de integrar los cambios en main, crea y publica un tag con formato vX.Y.Z. GitHub Actions comprobará que el commit pertenece a main, compilará los ejecutables, generará el instalador y publicará el instalador junto con su checksum SHA-256.
+
+La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en el archivo .env local. El instalador no incluye credenciales ni crea un servidor MySQL.
