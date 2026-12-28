@@ -40,10 +40,11 @@ class SunatApiService:
             f"rvierce/padron/web/omisos/{cod_libro}/periodos"
         )
         return self._request_json(
+            empresa_id,
+            "sire",
             "GET",
             url,
             token.access_token,
-            params={"numRuc": empresa.ruc},
         )
 
     def validar_comprobante(
@@ -57,9 +58,10 @@ class SunatApiService:
             f"{empresa.ruc}/validarcomprobante"
         )
         payload = dict(datos)
-        payload.pop("numRuc", None)
         token = self.oauth.obtener_token(empresa_id, "consulta_cpe")
         return self._request_json(
+            empresa_id,
+            "consulta_cpe",
             "POST",
             url,
             token.access_token,
@@ -76,6 +78,8 @@ class SunatApiService:
 
     def _request_json(
         self,
+        empresa_id: int,
+        servicio: Literal["sire", "consulta_cpe"],
         method: str,
         url: str,
         access_token: str,
@@ -87,13 +91,10 @@ class SunatApiService:
         for attempt in range(2):
             token_value = access_token
             if attempt == 1:
-                raise_if_refresh = True
-                # La URL identifica el tipo de servicio sin exponer credenciales.
-                service = "consulta_cpe" if "validarcomprobante" in url else "sire"
                 try:
                     token_value = self.oauth.obtener_token(
-                        self._empresa_id_from_url_or_context,
-                        service,
+                        empresa_id,
+                        servicio,
                         force_refresh=True,
                     ).access_token
                 except (AttributeError, SunatOAuthError) as error:
