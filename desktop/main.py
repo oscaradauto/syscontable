@@ -11,7 +11,7 @@ from desktop.app.views.sunat_config_view import SunatConfigView
 class SyscontableWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Syscontable")
+        self.setWindowTitle("Syscontable v1.0")
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
@@ -59,7 +59,7 @@ class SyscontableWindow(QWidget):
 def main():
     app = QApplication(sys.argv)
     window = SyscontableWindow()
-    window.show()
+    window.showMaximized()
     return app.exec()
 
 
