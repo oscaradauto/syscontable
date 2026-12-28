@@ -15,7 +15,7 @@ class SunatApiClient:
     ):
         configured_url = base_url or os.getenv(
             "SYSCONTABLE_API_URL",
-            "http://127.0.0.1:8001",
+            "http://127.0.0.1:8000",
         )
         self.base_url = configured_url.rstrip("/")
         self.timeout = timeout
