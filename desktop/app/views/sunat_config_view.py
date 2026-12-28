@@ -342,15 +342,15 @@ class SunatConfigView(QWidget):
             # Nunca se devuelve ni se muestra el Client Secret real.
             # El indicador informa que existe uno cifrado en el backend.
             self.client_secret_input.clear()
-            self.client_secret_input.setEnabled(False)
-            if config.get("credenciales_configuradas", False):
-                self.usuario_sol_input.setPlaceholderText("••••••••  (Usuario SOL guardado)")
-                self.clave_sol_input.setPlaceholderText("••••••••  (Clave SOL guardada)")
-                self.client_secret_input.setPlaceholderText("••••••••  (Client Secret guardado)")
-            else:
-                self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL")
-                self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL")
-                self.client_secret_input.setPlaceholderText("Client Secret no configurado")
+            secret_guardado = config.get("credenciales_configuradas", False)
+            self.client_secret_input.setEnabled(not secret_guardado)
+            self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL para conectar")
+            self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL para conectar")
+            self.client_secret_input.setPlaceholderText(
+                "••••••••  (Client Secret guardado)"
+                if secret_guardado
+                else "Ingresa el Client Secret para completar la configuración"
+            )
 
     def _save_configuration(self):
         empresa_id = self._selected_empresa_id()
