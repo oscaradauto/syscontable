@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
 from desktop.app.views.update_view import UpdateView
+from desktop.app.version import VERSION
 
 
 APP_BG = "#0f1216"
@@ -100,7 +101,7 @@ class SunatWorkspaceView(QWidget):
         side.setContentsMargins(14, 22, 14, 16)
         side.setSpacing(9)
 
-        brand = QLabel("SYSCONTABLE  v1.0")
+        brand = QLabel(f"SYSCONTABLE  v{VERSION}")
         brand.setObjectName("brand")
         side.addWidget(brand)
         caption = QLabel("CENTRO DE SERVICIOS SUNAT")
@@ -140,7 +141,7 @@ class SunatWorkspaceView(QWidget):
         company.setStyleSheet("font-weight: 700;")
         top.addWidget(company)
         top.addStretch()
-        connected = QLabel("●  SIRE AUTENTICADO  ·  v1.0")
+        connected = QLabel(f"●  SIRE AUTENTICADO  ·  v{VERSION}")
         connected.setObjectName("connected")
         top.addWidget(connected)
         main.addWidget(topbar)
