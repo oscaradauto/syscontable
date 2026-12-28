@@ -21,7 +21,14 @@ class SunatApiClient:
         self.timeout = timeout
         self.session = requests.Session()
 
-    def _request(self, method: str, path: str, **kwargs):
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        allow_not_found: bool = False,
+        **kwargs,
+    ):
         try:
             response = self.session.request(
                 method,
@@ -34,6 +41,9 @@ class SunatApiClient:
                 "No fue posible comunicarse con Syscontable. "
                 f"Verifica que el backend esté iniciado en {self.base_url}."
             ) from error
+
+        if response.status_code == 404 and allow_not_found:
+            return None
 
         try:
             data = response.json() if response.content else {}
@@ -57,6 +67,17 @@ class SunatApiClient:
             "GET",
             "/api/v1/empresas/",
             params={"activo": "true", "limit": 500},
+        )
+
+    def obtener_configuracion(
+        self,
+        empresa_id: int,
+    ) -> dict | None:
+        """Devuelve la configuración pública, nunca las credenciales."""
+        return self._request(
+            "GET",
+            f"/api/v1/empresas/{empresa_id}/sunat",
+            allow_not_found=True,
         )
 
     def guardar_configuracion(
