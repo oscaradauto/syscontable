@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import re
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -80,6 +81,85 @@ class SunatOAuthService:
         if token_config is None:
             raise ValueError("El servicio SUNAT solicitado no está soportado.")
 
+        empresa, config = self._obtener_empresa_y_configuracion(empresa_id)
+        cache_key = (empresa_id, servicio, config.client_id)
+        if not force_refresh:
+            cached = self._get_cached_token(cache_key)
+            if cached is not None:
+                return cached
+
+        client_secret = decrypt_secret(config.client_secret_cifrado)
+        payload = self._crear_payload(
+            empresa=empresa,
+            servicio=servicio,
+            client_id=config.client_id,
+            client_secret=client_secret,
+            usuario_sol=(
+                decrypt_secret(config.usuario_sol_cifrado)
+                if token_config["requires_sol"] else None
+            ),
+            clave_sol=(
+                decrypt_secret(config.clave_sol_cifrada)
+                if token_config["requires_sol"] else None
+            ),
+        )
+        token = self._solicitar_token(
+            servicio=servicio,
+            client_id=config.client_id,
+            payload=payload,
+            secrets_to_redact=(
+                client_secret,
+                payload.get("username", ""),
+                payload.get("password", ""),
+            ),
+        )
+
+        cache_lifetime = max(1, token.expires_in - _CACHE_SAFETY_SECONDS)
+        with _TOKEN_CACHE_LOCK:
+            _TOKEN_CACHE[cache_key] = CachedToken(
+                token=token,
+                expires_at=monotonic() + cache_lifetime,
+            )
+        return token
+
+    def probar_credenciales(
+        self,
+        empresa_id: int,
+        servicio: SunatServiceName,
+        usuario_sol: str,
+        clave_sol: str,
+        client_secret: str,
+    ) -> SunatToken:
+        """Prueba credenciales nuevas sin guardarlas ni usar el token en caché."""
+        token_config = TOKEN_CONFIG.get(servicio)
+        if token_config is None:
+            raise ValueError("El servicio SUNAT solicitado no está soportado.")
+
+        empresa, config = self._obtener_empresa_y_configuracion(empresa_id)
+        payload = self._crear_payload(
+            empresa=empresa,
+            servicio=servicio,
+            client_id=config.client_id,
+            client_secret=client_secret,
+            usuario_sol=usuario_sol if token_config["requires_sol"] else None,
+            clave_sol=clave_sol if token_config["requires_sol"] else None,
+        )
+        return self._solicitar_token(
+            servicio=servicio,
+            client_id=config.client_id,
+            payload=payload,
+            secrets_to_redact=(
+                client_secret,
+                usuario_sol,
+                clave_sol,
+                payload.get("username", ""),
+                payload.get("password", ""),
+            ),
+        )
+
+    def _obtener_empresa_y_configuracion(
+        self, empresa_id: int
+    ) -> tuple[Empresa, EmpresaSunat]:
         empresa = self.db.get(Empresa, empresa_id)
         if empresa is None:
             raise LookupError("No se encontró la empresa solicitada.")
@@ -98,29 +178,44 @@ class SunatOAuthService:
                 "La API REST configurada utiliza el ambiente de producción. "
                 "No se puede validar una conexión Beta con estos endpoints."
             )
+        return empresa, config
 
-        cache_key = (empresa_id, servicio, config.client_id)
-        if not force_refresh:
-            cached = self._get_cached_token(cache_key)
-            if cached is not None:
-                return cached
-
+    @staticmethod
+    def _crear_payload(
+        empresa: Empresa,
+        servicio: SunatServiceName,
+        client_id: str,
+        client_secret: str,
+        usuario_sol: str | None,
+        clave_sol: str | None,
+    ) -> dict[str, str]:
+        token_config = TOKEN_CONFIG[servicio]
         payload = {
             "grant_type": token_config["grant_type"],
             "scope": token_config["scope"],
-            "client_id": config.client_id,
-            "client_secret": decrypt_secret(config.client_secret_cifrado),
+            "client_id": client_id,
+            "client_secret": client_secret,
         }
-
         if token_config["requires_sol"]:
-            usuario_sol = decrypt_secret(config.usuario_sol_cifrado)
-            clave_sol = decrypt_secret(config.clave_sol_cifrada)
+            if not usuario_sol or not clave_sol:
+                raise ValueError(
+                    "El servicio seleccionado requiere Usuario SOL y Clave SOL."
+                )
             payload["username"] = f"{empresa.ruc}{usuario_sol}"
             payload["password"] = clave_sol
+        return payload
 
+    @staticmethod
+    def _solicitar_token(
+        servicio: SunatServiceName,
+        client_id: str,
+        payload: dict[str, str],
+        secrets_to_redact: tuple[str, ...],
+    ) -> SunatToken:
+        token_config = TOKEN_CONFIG[servicio]
         token_url = (
             f"{SUNAT_TOKEN_URL}/{token_config['path']}/"
-            f"{config.client_id}/oauth2/token/"
+            f"{client_id}/oauth2/token/"
         )
         try:
             response = requests.post(
@@ -142,10 +237,8 @@ class SunatOAuthService:
 
         if response.status_code != 200:
             if response.status_code in (400, 401, 403):
-                message = (
-                    "SUNAT rechazó la autenticación. Verifica las credenciales "
-                    "y que la aplicación tenga habilitado el permiso para "
-                    "este servicio."
+                message = SunatOAuthService._mensaje_error_oauth(
+                    response, secrets_to_redact
                 )
                 status_code = 401
             else:
@@ -170,18 +263,54 @@ class SunatOAuthService:
                 status_code=502,
             ) from error
 
-        token = SunatToken(
+        return SunatToken(
             access_token=access_token,
             token_type=token_type,
             expires_in=expires_in,
         )
-        cache_lifetime = max(1, expires_in - _CACHE_SAFETY_SECONDS)
-        with _TOKEN_CACHE_LOCK:
-            _TOKEN_CACHE[cache_key] = CachedToken(
-                token=token,
-                expires_at=monotonic() + cache_lifetime,
-            )
-        return token
+
+    @staticmethod
+    def _mensaje_error_oauth(
+        response: requests.Response,
+        secrets_to_redact: tuple[str, ...],
+    ) -> str:
+        try:
+            data = response.json()
+        except (ValueError, TypeError):
+            data = {}
+
+        error_code = data.get("error") if isinstance(data, dict) else None
+        description = (
+            data.get("error_description")
+            if isinstance(data, dict) else None
+        )
+
+        if isinstance(description, str):
+            for secret in secrets_to_redact:
+                if secret:
+                    description = description.replace(secret, "[oculto]")
+            description = re.sub(r"\s+", " ", description)
+            description = "".join(
+                character for character in description
+                if character.isprintable()
+            )[:240]
+
+        details = []
+        if isinstance(error_code, str) and re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,80}", error_code
+        ):
+            details.append(f"código: {error_code}")
+        if description:
+            details.append(f"detalle: {description}")
+
+        message = (
+            "SUNAT rechazó la autenticación. Verifica el Client ID, "
+            "Client Secret, las credenciales SOL y los permisos de la "
+            "aplicación para el servicio solicitado."
+        )
+        if details:
+            message = f"{message} ({'; '.join(details)})."
+        return message
 
     @staticmethod
     def _get_cached_token(
