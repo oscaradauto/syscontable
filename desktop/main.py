@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget, QVBoxLayout
 from desktop.app.views.empresas_view import EmpresasView
 from desktop.app.views.sunat_config_view import SunatConfigView
 from desktop.app.version import VERSION
-from desktop.app.views.update_view import UpdateView
 
 
 class SyscontableWindow(QWidget):
@@ -57,7 +56,6 @@ class SyscontableWindow(QWidget):
         empresas_view = EmpresasView()
         tabs.addTab(sunat_view, "Conexion SUNAT")
         tabs.addTab(empresas_view, "Configuracion")
-        tabs.addTab(UpdateView(), "Actualizaciones")
         tabs.currentChanged.connect(
             lambda index: sunat_view.refresh_companies() if index == 0 else None
         )
