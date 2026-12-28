@@ -42,7 +42,7 @@ class SunatConfigView(QWidget):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
         self._has_sunat_config = False
-        self.setWindowTitle("Syscontable - Configuración SUNAT")
+        self.setWindowTitle("Syscontable v1.0 - Conexión SUNAT")
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
@@ -249,7 +249,7 @@ class SunatConfigView(QWidget):
         buttons.setSpacing(10)
         self.save_button = QPushButton("Guardar configuración")
         self.save_button.clicked.connect(self._save_configuration)
-        self.test_button = QPushButton("Probar conexión")
+        self.test_button = QPushButton("Conectar SUNAT")
         self.test_button.setObjectName("primaryButton")
         self.test_button.clicked.connect(self._test_connection)
         buttons.addWidget(self.save_button)
@@ -395,7 +395,7 @@ class SunatConfigView(QWidget):
         self.client_secret_input.clear()
         self.save_button.setText("Guardar configuración")
         self.status_label.setText(
-            "Configuración guardada. Ya puedes probar la conexión."
+            "Configuración guardada. Ya puedes conectar con SUNAT."
         )
         message = (
             "La configuración SUNAT se actualizó correctamente."
@@ -423,7 +423,7 @@ class SunatConfigView(QWidget):
             return
 
         self.test_button.setEnabled(False)
-        self.status_label.setText("Solicitando autenticación a SUNAT...")
+        self.status_label.setText("Conectando con SUNAT...")
         try:
             # La primera validación abre el espacio SUNAT mediante SIRE.
             result = self.api.probar_conexion(empresa_id, "sire")
