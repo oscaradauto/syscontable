@@ -465,22 +465,16 @@ class SunatConfigView(QWidget):
         self.save_button.setEnabled(False)
         self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
-            # Se actualizan las credenciales cifradas antes de autenticar.
-            # El endpoint de prueba nunca recibe ni devuelve el token al cliente.
-            self.api.guardar_configuracion(
+            # El backend exige los tres secretos en cada intento, los guarda
+            # cifrados y solicita un token nuevo. Nunca devuelve el token.
+            result = self.api.probar_conexion(
                 empresa_id,
-                {
-                    "client_id": client_id,
-                    **credentials,
-                    "ambiente": self.environment_combo.currentData(),
-                },
+                "sire",
+                credentials,
             )
             self.usuario_sol_input.clear()
             self.clave_sol_input.clear()
             self.client_secret_input.clear()
-
-            # La primera validación abre el espacio SUNAT mediante SIRE.
-            result = self.api.probar_conexion(empresa_id, "sire")
         except SunatApiError as error:
             self.status_label.setText(f"Conexión no validada: {error}")
             QMessageBox.warning(
