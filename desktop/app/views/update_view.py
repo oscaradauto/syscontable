@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 from desktop.app.services.update_service import UpdateError, check_for_update, download_verified_installer, launch_installer
+from desktop.app.version import VERSION
 
 class UpdateView(QWidget):
     """Pantalla para buscar e instalar versiones estables de GitHub Releases."""
@@ -27,7 +28,7 @@ class UpdateView(QWidget):
         heading = QLabel("Versiones oficiales")
         heading.setStyleSheet("font-size: 12pt; font-weight: 750;")
         panel_layout.addWidget(heading)
-        self.status = QLabel("Versión instalada: 1.0.0. Busca actualizaciones para consultar GitHub.")
+        self.status = QLabel(f"Versión instalada: {VERSION}. Busca actualizaciones para consultar GitHub.")
         self.status.setObjectName("muted")
         self.status.setWordWrap(True)
         panel_layout.addWidget(self.status)
