@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 import re
 from threading import Lock
 from time import monotonic
@@ -16,6 +17,8 @@ from backend.app.repositories.empresa_sunat_repository import (
 
 
 SunatServiceName = Literal["sire", "gre", "consulta_cpe"]
+
+logger = logging.getLogger(__name__)
 
 SUNAT_TOKEN_URL = "https://api-seguridad.sunat.gob.pe/v1"
 TOKEN_CONFIG = {
@@ -217,6 +220,18 @@ class SunatOAuthService:
             f"{SUNAT_TOKEN_URL}/{token_config['path']}/"
             f"{client_id}/oauth2/token/"
         )
+        # Diagnóstico temporal: nunca registrar client_secret, password ni token.
+        logger.info(
+            "SUNAT OAuth request: servicio=%s, endpoint=%s, client_id=%s, "
+            "grant_type=%s, scope=%s, username=%s, campos=%s",
+            servicio,
+            token_url,
+            client_id,
+            payload.get("grant_type"),
+            payload.get("scope"),
+            payload.get("username", "[no aplica]"),
+            ",".join(sorted(payload.keys())),
+        )
         try:
             response = requests.post(
                 token_url,
@@ -236,6 +251,11 @@ class SunatOAuthService:
             ) from error
 
         if response.status_code != 200:
+            logger.warning(
+                "SUNAT OAuth response: servicio=%s, HTTP=%s",
+                servicio,
+                response.status_code,
+            )
             if response.status_code in (400, 401, 403):
                 message = SunatOAuthService._mensaje_error_oauth(
                     response, secrets_to_redact
