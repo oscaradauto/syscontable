@@ -1,13 +1,59 @@
 import sys
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
+from desktop.app.views.empresas_view import EmpresasView
 from desktop.app.views.sunat_config_view import SunatConfigView
+
+
+class SyscontableWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Syscontable")
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = max(640, min(1100, available.width() - 24))
+            height = max(480, min(850, available.height() - 48))
+            self.resize(width, height)
+            self.setMinimumSize(min(640, width), min(480, height))
+        else:
+            self.resize(1000, 760)
+
+        self.setStyleSheet(
+            """
+            QTabWidget::pane {
+                border: 1px solid #2a323c;
+                background: #0f1216;
+            }
+            QTabBar::tab {
+                background: #151a20;
+                color: #8f9baa;
+                padding: 11px 20px;
+                border: 1px solid #2a323c;
+                border-bottom: none;
+            }
+            QTabBar::tab:selected {
+                color: #f0f2f5;
+                background: #202a35;
+                border-bottom: 2px solid #4da6ff;
+            }
+            """
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        tabs = QTabWidget()
+        tabs.setTabPosition(QTabWidget.TabPosition.North)
+        tabs.addTab(EmpresasView(), "Administración de empresas")
+        tabs.addTab(SunatConfigView(), "Configuración SUNAT")
+        layout.addWidget(tabs)
 
 
 def main():
     app = QApplication(sys.argv)
-    window = SunatConfigView()
+    window = SyscontableWindow()
     window.show()
     return app.exec()
 
