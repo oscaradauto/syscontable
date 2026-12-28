@@ -153,3 +153,20 @@ class EmpresaService:
         except Exception:
             self.db.rollback()
             raise
+
+
+    def activate(self, empresa_id: int) -> Empresa:
+        """Activa una empresa previamente desactivada."""
+
+        empresa = self.get_by_id(empresa_id)
+
+        try:
+            empresa.activo = True
+            self.repository.update(empresa)
+            self.db.commit()
+            self.db.refresh(empresa)
+            return empresa
+
+        except Exception:
+            self.db.rollback()
+            raise
