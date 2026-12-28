@@ -227,17 +227,17 @@ class SunatConfigView(QWidget):
         credentials_form.addRow("Client ID:", self.client_id_input)
 
         self.usuario_sol_input = QLineEdit()
-        self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL para cada conexión")
+        self.usuario_sol_input.setPlaceholderText("Se guarda cifrado; no necesitas ingresarlo para conectar")
         credentials_form.addRow("Usuario SOL:", self.usuario_sol_input)
 
         self.clave_sol_input = QLineEdit()
         self.clave_sol_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL para cada conexión")
+        self.clave_sol_input.setPlaceholderText("Se guarda cifrada; no necesitas ingresarla para conectar")
         credentials_form.addRow("Clave SOL:", self.clave_sol_input)
 
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.client_secret_input.setPlaceholderText("Ingresa tu Client Secret para cada conexión")
+        self.client_secret_input.setPlaceholderText("Se guarda cifrado; no necesitas ingresarlo para conectar")
         credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.environment_combo = QComboBox()
@@ -340,13 +340,13 @@ class SunatConfigView(QWidget):
             # El indicador informa que existe uno cifrado en el backend.
             self.client_secret_input.clear()
             if config.get("credenciales_configuradas", False):
-                self.client_secret_input.setPlaceholderText(
-                    "••••••••  (Client Secret guardado)"
-                )
+                self.usuario_sol_input.setPlaceholderText("••••••••  (Usuario SOL guardado)")
+                self.clave_sol_input.setPlaceholderText("••••••••  (Clave SOL guardada)")
+                self.client_secret_input.setPlaceholderText("••••••••  (Client Secret guardado)")
             else:
-                self.client_secret_input.setPlaceholderText(
-                    "Ingresa tu Client Secret para cada conexión"
-                )
+                self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL")
+                self.clave_sol_input.setPlaceholderText("Ingresa tu Clave SOL")
+                self.client_secret_input.setPlaceholderText("Ingresa tu Client Secret")
 
     def _save_configuration(self):
         empresa_id = self._selected_empresa_id()
@@ -433,35 +433,6 @@ class SunatConfigView(QWidget):
             )
             return
 
-        # Por seguridad, cada autenticación exige volver a ingresar los tres
-        # secretos. Nunca se reutilizan silenciosamente los valores guardados.
-        credentials = {
-            "usuario_sol": self.usuario_sol_input.text().strip(),
-            "clave_sol": self.clave_sol_input.text(),
-            "client_secret": self.client_secret_input.text(),
-        }
-        missing = [
-            label
-            for key, label in (
-                ("usuario_sol", "Usuario SOL"),
-                ("clave_sol", "Clave SOL"),
-                ("client_secret", "Client Secret"),
-            )
-            if not credentials[key]
-        ]
-        if missing:
-            QMessageBox.warning(
-                self,
-                "Credenciales requeridas",
-                "Para conectar con SUNAT debes ingresar nuevamente: "
-                + ", ".join(missing)
-                + ".",
-            )
-            self.status_label.setText(
-                "Conexión cancelada: faltan credenciales obligatorias."
-            )
-            return
-
         client_id = self.client_id_input.text().strip()
         if not client_id:
             QMessageBox.warning(
@@ -476,16 +447,9 @@ class SunatConfigView(QWidget):
         self.save_button.setEnabled(False)
         self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
-            # El backend exige los tres secretos en cada intento, los guarda
-            # cifrados y solicita un token nuevo. Nunca devuelve el token.
-            result = self.api.probar_conexion(
-                empresa_id,
-                "sire",
-                credentials,
-            )
-            self.usuario_sol_input.clear()
-            self.clave_sol_input.clear()
-            self.client_secret_input.clear()
+            # Los secretos permanecen en MySQL cifrados. El backend los
+            # descifra internamente para autenticar con SUNAT.
+            result = self.api.probar_conexion(empresa_id, "sire")
         except SunatApiError as error:
             self.status_label.setText(f"Conexión no validada: {error}")
             QMessageBox.warning(
