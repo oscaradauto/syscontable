@@ -182,6 +182,21 @@ class SunatOAuthService:
                 "La API REST configurada utiliza el ambiente de producción. "
                 "No se puede validar una conexión Beta con estos endpoints."
             )
+        missing_credentials = [
+            name
+            for name, value in (
+                ("Usuario SOL", config.usuario_sol_cifrado),
+                ("Clave SOL", config.clave_sol_cifrada),
+                ("Client Secret", config.client_secret_cifrado),
+            )
+            if not value or not value.strip()
+        ]
+        if missing_credentials:
+            raise ValueError(
+                "Faltan credenciales SUNAT guardadas: "
+                + ", ".join(missing_credentials)
+                + ". Actualiza la configuración antes de conectar."
+            )
         return empresa, config
 
     @staticmethod
