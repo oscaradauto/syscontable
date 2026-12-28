@@ -8,9 +8,11 @@ from pathlib import Path
 import requests
 from packaging.version import InvalidVersion, Version
 
+from desktop.app.version import VERSION
+
 GITHUB_REPOSITORY = "oscaradauto/syscontable"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
-CURRENT_VERSION = "1.0.0"
+CURRENT_VERSION = VERSION
 TIMEOUT = (10, 60)
 
 class UpdateError(RuntimeError):
