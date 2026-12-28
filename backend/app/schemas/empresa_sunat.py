@@ -9,7 +9,7 @@ class EmpresaSunatConfigInput(BaseModel):
     usuario_sol: SecretStr | None = None
     clave_sol: SecretStr | None = None
     client_secret: SecretStr | None = None
-    ambiente: Literal["beta", "produccion"] = "produccion"
+    ambiente: Literal["produccion"] = "produccion"
 
     @field_validator("client_id")
     @classmethod
