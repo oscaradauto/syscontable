@@ -403,7 +403,6 @@ class SunatConfigView(QWidget):
         self.test_button.setEnabled(True)
         self.clave_sol_input.clear()
         self.client_secret_input.clear()
-        self._reset_authentication_status()
         self.save_button.setText("Guardar configuración")
         self.status_label.setText(
             "Configuración guardada. Ya puedes probar la conexión."
