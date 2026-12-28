@@ -31,9 +31,9 @@ class EmpresaSunatService:
         self,
         empresa_id: int,
         client_id: str,
-        usuario_sol: str,
-        clave_sol: str,
-        client_secret: str,
+        usuario_sol: str | None,
+        clave_sol: str | None,
+        client_secret: str | None,
         ambiente: str,
     ) -> EmpresaSunat:
         empresa = self.db.get(Empresa, empresa_id)
@@ -45,13 +45,30 @@ class EmpresaSunatService:
             )
 
         config = self.repository.get_by_empresa_id(empresa_id)
-        if config is None:
+        is_new = config is None
+        if is_new:
+            missing = [
+                name for name, value in (
+                    ("Usuario SOL", usuario_sol),
+                    ("Clave SOL", clave_sol),
+                    ("Client Secret", client_secret),
+                ) if not value or not value.strip()
+            ]
+            if missing:
+                raise ValueError(
+                    "Para crear la configuración debes completar: "
+                    + ", ".join(missing)
+                    + "."
+                )
             config = EmpresaSunat(empresa_id=empresa_id)
 
         config.client_id = client_id.strip()
-        config.usuario_sol_cifrado = encrypt_secret(usuario_sol)
-        config.clave_sol_cifrada = encrypt_secret(clave_sol)
-        config.client_secret_cifrado = encrypt_secret(client_secret)
+        if usuario_sol and usuario_sol.strip():
+            config.usuario_sol_cifrado = encrypt_secret(usuario_sol)
+        if clave_sol and clave_sol.strip():
+            config.clave_sol_cifrada = encrypt_secret(clave_sol)
+        if client_secret and client_secret.strip():
+            config.client_secret_cifrado = encrypt_secret(client_secret)
         config.ambiente = ambiente
         config.activo = True
 
