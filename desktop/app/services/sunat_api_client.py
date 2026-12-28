@@ -98,6 +98,24 @@ class SunatApiClient:
             json={"servicio": servicio},
         )
 
+    def consultar_periodos_sire(
+        self,
+        empresa_id: int,
+        libro: str = "rvie",
+    ) -> dict:
+        return self._request(
+            "GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/periodos",
+            params={"libro": libro},
+        )
+
+    def consultar_validez_cpe(self, empresa_id: int, datos: dict) -> dict:
+        return self._request(
+            "POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/consulta-cpe",
+            json=datos,
+        )
+
 
     def listar_todas_empresas(self) -> list[dict]:
         """Lista empresas activas e inactivas para administración."""
