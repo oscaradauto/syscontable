@@ -81,6 +81,6 @@ def launch_installer(installer: Path) -> None:
     if sys.platform != "win32":
         raise UpdateError("La instalación automática está disponible únicamente en Windows.")
     try:
-        subprocess.Popen([str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"], close_fds=True)
+        subprocess.Popen([str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"], close_fds=True)
     except OSError as error:
         raise UpdateError(f"No se pudo iniciar el instalador: {error}") from error
