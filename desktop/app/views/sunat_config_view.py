@@ -459,6 +459,7 @@ class SunatConfigView(QWidget):
             self.save_button.setEnabled(True)
 
         self._has_sunat_config = True
+        self.test_button.setEnabled(True)
         self.clave_sol_input.clear()
         self.client_secret_input.clear()
         self._reset_authentication_status()
