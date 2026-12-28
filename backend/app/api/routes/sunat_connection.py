@@ -34,48 +34,25 @@ def probar_conexion_sunat(
         config_service = EmpresaSunatService(db)
         config = config_service.obtener(empresa_id)
 
-        oauth_service = SunatOAuthService(db)
-        supplied = (
-            datos.usuario_sol,
-            datos.clave_sol,
-            datos.client_secret,
-        )
-        if any(supplied) and not all(supplied):
+        # El usuario ingresa únicamente sus credenciales SOL.
+        # Client ID y Client Secret se recuperan de la configuración guardada.
+        from backend.app.core.secret_encryption import decrypt_secret
+
+        client_secret = config.client_secret_cifrado
+        if not client_secret or not client_secret.strip():
             raise ValueError(
-                "Para reemplazar credenciales debes proporcionar Usuario SOL, "
-                "Clave SOL y Client Secret. Si ya están guardadas, deja los "
-                "tres campos vacíos para reutilizarlas."
+                "La configuración no tiene Client Secret guardado. "
+                "Actualiza la configuración SUNAT antes de conectar."
             )
 
-        if all(supplied):
-            # Permite validar y reemplazar credenciales cuando el usuario
-            # decide actualizarlas explícitamente.
-            usuario_sol = datos.usuario_sol.get_secret_value().strip()
-            clave_sol = datos.clave_sol.get_secret_value()
-            client_secret = datos.client_secret.get_secret_value()
-            token = oauth_service.probar_credenciales(
-                empresa_id=empresa_id,
-                servicio=datos.servicio,
-                usuario_sol=usuario_sol,
-                clave_sol=clave_sol,
-                client_secret=client_secret,
-            )
-            config = config_service.guardar(
-                empresa_id=empresa_id,
-                client_id=config.client_id,
-                usuario_sol=usuario_sol,
-                clave_sol=clave_sol,
-                client_secret=client_secret,
-                ambiente=config.ambiente,
-            )
-        else:
-            # Sin secretos en la petición: el backend descifra y reutiliza
-            # las credenciales persistidas, sin exponerlas al escritorio.
-            token = oauth_service.obtener_token(
-                empresa_id=empresa_id,
-                servicio=datos.servicio,
-                force_refresh=True,
-            )
+        oauth_service = SunatOAuthService(db)
+        token = oauth_service.probar_credenciales(
+            empresa_id=empresa_id,
+            servicio=datos.servicio,
+            usuario_sol=datos.usuario_sol.get_secret_value(),
+            clave_sol=datos.clave_sol.get_secret_value(),
+            client_secret=decrypt_secret(client_secret),
+        )
 
         return SunatConnectionTestResponse(
             estado="conectado",
