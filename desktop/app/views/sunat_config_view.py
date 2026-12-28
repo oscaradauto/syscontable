@@ -424,7 +424,8 @@ class SunatConfigView(QWidget):
             )
             return
 
-        if self._has_sunat_config:
+        was_existing = self._has_sunat_config
+        if was_existing:
             answer = QMessageBox.question(
                 self,
                 "Configuración existente",
@@ -461,12 +462,9 @@ class SunatConfigView(QWidget):
         )
         message = (
             "La configuración SUNAT se actualizó correctamente."
-            if self._has_sunat_config
+            if was_existing
             else "La configuración SUNAT se registró correctamente."
         )
-        # La operación ya se completó; el texto diferencia creación y actualización.
-        if self._has_sunat_config:
-            message = "La configuración SUNAT se guardó correctamente."
         QMessageBox.information(self, "Configuración SUNAT", message)
         self.status_label.setText(message)
 
