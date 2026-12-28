@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 import requests
 from sqlalchemy.orm import Session
@@ -31,7 +31,7 @@ class SunatApiService:
         self,
         empresa_id: int,
         libro: Literal["rvie", "rce"],
-    ) -> dict:
+    ) -> dict | list:
         empresa = self._obtener_empresa_activa(empresa_id)
         cod_libro = "140000" if libro == "rvie" else "080000"
         token = self.oauth.obtener_token(empresa_id, "sire")
@@ -86,7 +86,7 @@ class SunatApiService:
         *,
         params: dict | None = None,
         json: dict | None = None,
-    ) -> dict:
+    ) -> dict | list:
         # Reintenta una sola vez ante token vencido o revocado.
         for attempt in range(2):
             token_value = access_token
@@ -143,10 +143,10 @@ class SunatApiService:
                 raise SunatApiError(
                     "SUNAT respondió con un formato JSON no válido."
                 ) from error
-            if not isinstance(result, dict):
-                raise SunatApiError(
-                    "SUNAT respondió con una estructura de datos inesperada."
-                )
-            return result
+            if isinstance(result, (dict, list)):
+                return result
+            raise SunatApiError(
+                "SUNAT respondió con un JSON cuyo contenido no es un objeto ni una lista."
+            )
 
         raise SunatApiError("SUNAT no autorizó la consulta después de renovar el token.", 401)
