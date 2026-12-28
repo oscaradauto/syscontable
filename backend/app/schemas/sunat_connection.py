@@ -6,9 +6,16 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 class SunatConnectionTestInput(BaseModel):
     servicio: Literal["sire", "gre", "consulta_cpe"]
-    usuario_sol: SecretStr
-    clave_sol: SecretStr
-    client_secret: SecretStr
+    usuario_sol: SecretStr = Field(min_length=1)
+    clave_sol: SecretStr = Field(min_length=1)
+    client_secret: SecretStr = Field(min_length=1)
+
+    @field_validator("usuario_sol", "clave_sol", "client_secret")
+    @classmethod
+    def validar_secretos_obligatorios(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("Debes ingresar todas las credenciales SUNAT.")
+        return value
 
 
 class SunatConnectionTestResponse(BaseModel):
