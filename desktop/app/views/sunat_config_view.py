@@ -336,6 +336,17 @@ class SunatConfigView(QWidget):
                 max(0, self.environment_combo.findData(config.get("ambiente")))
             )
             self.client_id_input.setText(config.get("client_id") or "")
+            # Nunca se devuelve ni se muestra el Client Secret real.
+            # El indicador informa que existe uno cifrado en el backend.
+            self.client_secret_input.clear()
+            if config.get("credenciales_configuradas", False):
+                self.client_secret_input.setPlaceholderText(
+                    "••••••••  (Client Secret guardado)"
+                )
+            else:
+                self.client_secret_input.setPlaceholderText(
+                    "Ingresa tu Client Secret para cada conexión"
+                )
 
     def _save_configuration(self):
         empresa_id = self._selected_empresa_id()
