@@ -21,6 +21,11 @@ def _fernet() -> Fernet:
         ) from error
 
 
+def validate_encryption_key() -> None:
+    """Comprueba que las credenciales podrán cifrarse antes de la autenticación."""
+    _fernet()
+
+
 def encrypt_secret(value: str) -> str:
     if not value:
         raise ValueError("No se puede cifrar un valor vacío.")

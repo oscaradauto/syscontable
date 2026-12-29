@@ -33,8 +33,6 @@ TEXT = "#f0f2f5"
 MUTED = "#8f9baa"
 MUTED_DARK = "#687584"
 BLUE = "#4da6ff"
-# Marcador visual fijo: jamás contiene ni se envía como Client Secret.
-SECRET_GUARDADO = "••••••••••••"
 
 
 class SunatConfigView(QWidget):
@@ -46,9 +44,7 @@ class SunatConfigView(QWidget):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
         self._has_sunat_config = False
-        self._client_secret_guardado = False
         self._config_activa = False
-        self._editing_client_secret = False
         self.setWindowTitle("Syscontable v1.0 - Conexión SUNAT")
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
@@ -240,14 +236,8 @@ class SunatConfigView(QWidget):
 
         self.client_secret_input = QLineEdit()
         self.client_secret_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.client_secret_input.setPlaceholderText("Client Secret de la aplicación SUNAT")
-        self.change_secret_button = QPushButton("Cambiar")
-        self.change_secret_button.clicked.connect(self._toggle_secret_edit)
-        self.change_secret_button.hide()
-        secret_row = QHBoxLayout()
-        secret_row.addWidget(self.client_secret_input, 1)
-        secret_row.addWidget(self.change_secret_button)
-        credentials_form.addRow("Client Secret:", secret_row)
+        self.client_secret_input.setPlaceholderText("Ingresa tu Client Secret al conectar")
+        credentials_form.addRow("Client Secret:", self.client_secret_input)
 
         self.usuario_sol_input = QLineEdit()
         self.usuario_sol_input.setPlaceholderText("Ingresa tu Usuario SOL al conectar")
@@ -325,76 +315,44 @@ class SunatConfigView(QWidget):
                 "o pulsa Actualizar lista."
             )
 
-    def _set_secret_field(self):
-        """Muestra un indicador enmascarado, nunca el secreto real."""
-        guardado = self._client_secret_guardado and not self._editing_client_secret
-        self.client_secret_input.clear()
-        self.client_secret_input.setReadOnly(guardado)
-        self.client_secret_input.setPlaceholderText("Client Secret de la aplicación SUNAT")
-        self.client_secret_input.setToolTip(
-            "Client Secret guardado y cifrado. Se utiliza desde el backend al conectar."
-            if guardado else "Ingresa un Client Secret nuevo y guarda la configuración."
-        )
-        if guardado:
-            self.client_secret_input.setText(SECRET_GUARDADO)
-        self.change_secret_button.setVisible(self._client_secret_guardado)
-        self.change_secret_button.setText("Cancelar" if self._editing_client_secret else "Cambiar")
-        self._update_connection_buttons()
-
     def _update_connection_buttons(self):
         empresa = self._selected_empresa_id() is not None
         self.save_button.setEnabled(empresa and (
             not self._has_sunat_config or not self._config_activa
-            or not self._client_secret_guardado or self._editing_client_secret
             or not self.client_id_input.isReadOnly()))
-        self.test_button.setEnabled(empresa and self._has_sunat_config and self._config_activa
-            and self._client_secret_guardado and not self._editing_client_secret
-            and bool(self.client_id_input.text().strip()))
+        self.test_button.setEnabled(empresa and self._has_sunat_config
+            and self._config_activa and bool(self.client_id_input.text().strip()))
 
-    def _toggle_secret_edit(self):
-        if not self._client_secret_guardado:
-            return
-        self._editing_client_secret = not self._editing_client_secret
-        self._set_secret_field()
-        if self._editing_client_secret:
-            self.status_label.setText("Ingresa el nuevo Client Secret y guarda la configuración para conectar.")
-            self.client_secret_input.setFocus()
-        else:
-            self.status_label.clear()
+    def _clear_credentials(self):
+        self.client_secret_input.clear()
+        self.usuario_sol_input.clear()
+        self.clave_sol_input.clear()
 
     def _apply_configuration(self, config: dict):
         self._has_sunat_config = True
         self._config_activa = config.get("activo") is True
-        self._client_secret_guardado = config.get("credenciales_configuradas") is True
-        self._editing_client_secret = False
         self.client_id_input.setText(config.get("client_id") or "")
         self.client_id_input.setReadOnly(bool(self.client_id_input.text()))
         self.environment_combo.setCurrentIndex(
             max(0, self.environment_combo.findData(config.get("ambiente"))))
-        self._set_secret_field()
-        if not self._client_secret_guardado:
-            self.status_label.setText("Falta el Client Secret. Ingresa el valor y guarda la configuración.")
-        elif not self._config_activa:
+        self._clear_credentials()
+        self._update_connection_buttons()
+        if not self._config_activa:
             self.status_label.setText("La configuración está inactiva. Guárdala antes de conectar.")
         elif not self.client_id_input.text():
-            self.save_button.setEnabled(True)
             self.status_label.setText("Falta el Client ID. Completa y guarda la configuración.")
         else:
             self.status_label.clear()
-            self.usuario_sol_input.setFocus()
+            self.client_secret_input.setFocus()
 
     def _on_company_changed(self, _index: int):
         self.client_id_input.clear()
         self.client_id_input.setReadOnly(False)
-        self.client_secret_input.setEnabled(True)
-        self.usuario_sol_input.clear()
-        self.clave_sol_input.clear()
+        self._clear_credentials()
         self.environment_combo.setCurrentIndex(0)
         self._has_sunat_config = False
         self._config_activa = False
-        self._client_secret_guardado = False
-        self._editing_client_secret = False
-        self._set_secret_field()
+        self._update_connection_buttons()
 
         empresa_id = self._selected_empresa_id()
         if empresa_id is None:
@@ -426,14 +384,9 @@ class SunatConfigView(QWidget):
 
         values = {
             "client_id": self.client_id_input.text().strip(),
-            # Las credenciales SOL se solicitan al conectar, no al configurar.
-            "client_secret": (self.client_secret_input.text() or None)
-                if not self.client_secret_input.isReadOnly() else None,
+            "client_secret": self.client_secret_input.text(),
         }
-        if not values["client_id"] or (
-            (not self._client_secret_guardado or self._editing_client_secret)
-            and (not values["client_secret"] or not values["client_secret"].strip())
-        ):
+        if not values["client_id"] or not values["client_secret"].strip():
             QMessageBox.warning(
                 self, "Datos incompletos",
                 "Para configurar SUNAT ingresa el Client ID y el Client Secret. "
@@ -466,8 +419,6 @@ class SunatConfigView(QWidget):
         finally:
             self._update_connection_buttons()
 
-        self.usuario_sol_input.clear()
-        self.clave_sol_input.clear()
         self._apply_configuration(config)
         message = (
             "La configuración SUNAT se actualizó correctamente."
@@ -486,8 +437,7 @@ class SunatConfigView(QWidget):
             )
             return
 
-        if (not self._has_sunat_config or not self._config_activa
-                or not self._client_secret_guardado or self._editing_client_secret):
+        if not self._has_sunat_config or not self._config_activa:
             QMessageBox.warning(
                 self,
                 "Configuración requerida",
@@ -497,11 +447,12 @@ class SunatConfigView(QWidget):
 
         usuario_sol = self.usuario_sol_input.text().strip()
         clave_sol = self.clave_sol_input.text()
-        if not usuario_sol or not clave_sol.strip():
+        client_secret = self.client_secret_input.text()
+        if not usuario_sol or not clave_sol.strip() or not client_secret.strip():
             QMessageBox.warning(
                 self,
                 "Credenciales requeridas",
-                "Ingresa Usuario SOL y Clave SOL para conectar.",
+                "Ingresa Client Secret, Usuario SOL y Clave SOL para conectar.",
             )
             return
 
@@ -519,19 +470,19 @@ class SunatConfigView(QWidget):
         self.save_button.setEnabled(False)
         self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
-            # Client ID y Client Secret se recuperan del backend; solo se envía SOL.
+            # Client ID se recupera del backend. Las tres credenciales se ingresan en cada conexión.
             result = self.api.probar_conexion(
                 empresa_id,
                 "sire",
                 {
+                    "client_secret": client_secret,
                     "usuario_sol": usuario_sol,
                     "clave_sol": clave_sol,
                 },
             )
-            self.usuario_sol_input.clear()
-            self.clave_sol_input.clear()
+            self._clear_credentials()
         except SunatApiError as error:
-            self.clave_sol_input.clear()
+            self._clear_credentials()
             self.status_label.setText(f"Conexión no validada: {error}")
             QMessageBox.warning(
                 self, "No se pudo conectar con SUNAT", str(error)

@@ -9,7 +9,7 @@ from uuid import UUID
 import requests
 from sqlalchemy.orm import Session
 
-from backend.app.core.secret_encryption import decrypt_secret, SecretEncryptionError
+from backend.app.core.secret_encryption import decrypt_secret
 from backend.app.models.empresa import Empresa
 from backend.app.models.empresa_sunat import EmpresaSunat
 from backend.app.repositories.empresa_sunat_repository import (
@@ -132,22 +132,16 @@ class SunatOAuthService:
         servicio: SunatServiceName,
         usuario_sol: str,
         clave_sol: str,
-        client_secret: str | None = None,
+        client_secret: str,
     ) -> SunatToken:
-        """Prueba SOL ingresado con el secreto guardado, salvo reemplazo explícito."""
+        """Prueba las tres credenciales ingresadas sin descifrar secretos anteriores."""
         token_config = TOKEN_CONFIG.get(servicio)
         if token_config is None:
             raise ValueError("El servicio SUNAT solicitado no está soportado.")
 
-        empresa, config = self._obtener_empresa_y_configuracion(empresa_id)
-        if client_secret is None:
-            try:
-                client_secret = decrypt_secret(config.client_secret_cifrado)
-            except SecretEncryptionError as exc:
-                raise SunatOAuthError(
-                    "No se pudo recuperar el Client Secret guardado. Verifica la clave de cifrado "
-                    "o actualiza la configuración SUNAT.", status_code=400
-                ) from exc
+        empresa, config = self._obtener_empresa_y_configuracion(
+            empresa_id, require_saved_secret=False
+        )
         payload = self._crear_payload(
             empresa=empresa,
             servicio=servicio,
@@ -170,7 +164,7 @@ class SunatOAuthService:
         )
 
     def _obtener_empresa_y_configuracion(
-        self, empresa_id: int
+        self, empresa_id: int, *, require_saved_secret: bool = True
     ) -> tuple[Empresa, EmpresaSunat]:
         empresa = self.db.get(Empresa, empresa_id)
         if empresa is None:
@@ -196,7 +190,8 @@ class SunatOAuthService:
                 ("Client ID", config.client_id),
                 ("Client Secret", config.client_secret_cifrado),
             )
-            if not value or not value.strip()
+            if (name != "Client Secret" or require_saved_secret)
+            and (not value or not value.strip())
         ]
         if missing_credentials:
             raise ValueError(
