@@ -12,6 +12,7 @@ from backend.app.schemas.comprobante import (
 )
 from backend.app.services.comprobante_import_service import (
     ComprobanteImportService,
+    ImportConflictError,
     ImportFileError,
 )
 from backend.app.services.comprobante_service import (
@@ -177,7 +178,9 @@ async def confirmar_importacion_comprobantes(
         return service.confirmar(empresa_id, contenido, archivo.filename or "")
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except ImportFileError as error:
+    except ImportConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except ImportFileError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
