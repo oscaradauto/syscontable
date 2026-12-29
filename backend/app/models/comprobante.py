@@ -37,11 +37,18 @@ class Comprobante(Base):
             name="chk_comprobantes_estado",
         ),
         CheckConstraint(
-            "base_gravada >= 0 AND base_exonerada >= 0 "
-            "AND base_inafecta >= 0 AND igv >= 0 AND isc >= 0 "
-            "AND otros_tributos >= 0 AND otros_cargos >= 0 "
-            "AND importe_total >= 0",
-            name="chk_comprobantes_importes_no_negativos",
+            "("
+            "tipo_comprobante_modificado IS NULL "
+            "AND serie_modificada IS NULL "
+            "AND numero_modificado IS NULL "
+            "AND fecha_emision_modificada IS NULL"
+            ") OR ("
+            "tipo_comprobante_modificado IS NOT NULL "
+            "AND serie_modificada IS NOT NULL "
+            "AND numero_modificado IS NOT NULL "
+            "AND fecha_emision_modificada IS NOT NULL"
+            ")",
+            name="chk_comprobantes_referencia_completa",
         ),
         UniqueConstraint(
             "empresa_id",
@@ -79,6 +86,20 @@ class Comprobante(Base):
     serie: Mapped[str] = mapped_column(String(20), nullable=False)
     numero: Mapped[str] = mapped_column(String(20), nullable=False)
 
+    # Documento original al que hace referencia una nota de crédito o débito.
+    tipo_comprobante_modificado: Mapped[str | None] = mapped_column(
+        String(2), nullable=True
+    )
+    serie_modificada: Mapped[str | None] = mapped_column(
+        String(20), nullable=True
+    )
+    numero_modificado: Mapped[str | None] = mapped_column(
+        String(20), nullable=True
+    )
+    fecha_emision_modificada: Mapped[date | None] = mapped_column(
+        Date, nullable=True
+    )
+
     tipo_documento_contraparte: Mapped[str | None] = mapped_column(
         String(2), nullable=True
     )
@@ -101,6 +122,7 @@ class Comprobante(Base):
         Numeric(14, 6), nullable=True
     )
 
+    # Los importes admiten signo negativo para notas de crédito y ajustes SIRE.
     base_gravada: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0.00"),
         server_default=text("0.00"),
