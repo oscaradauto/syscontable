@@ -97,7 +97,7 @@ El campo `ambiente` se guarda por empresa y se muestra en la respuesta. La prueb
 
 Iniciar el backend desde la raíz del repositorio:
 
-`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8001`
+`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000`
 
 En otra terminal, iniciar la aplicación de escritorio:
 
@@ -105,9 +105,38 @@ En otra terminal, iniciar la aplicación de escritorio:
 
 La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE.
 
-El cliente de escritorio utiliza por defecto `http://127.0.0.1:8001`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
+El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
 
 `$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
+
+## Importación de comprobantes (Excel y CSV)
+
+En la pestaña **Comprobantes** del escritorio, selecciona una empresa activa y un archivo
+`.csv` o `.xlsx` (máximo 10 MB y 5.000 comprobantes; en Excel se usa la hoja activa).
+No se requiere autenticar SUNAT para registrar archivos locales.
+
+1. Pulsa **Plantilla CSV** para guardar los encabezados admitidos. Completa una fila
+   por comprobante, con `VENTA` o `COMPRA` en `tipo_operacion`. Conserva los códigos
+   y números de documento como texto y completa las bases, tributos e importe total.
+2. Selecciona el archivo y pulsa **Previsualizar y validar**. La API revisa los datos y
+   distingue filas válidas, errores y duplicados en el archivo o en MySQL. No guarda nada.
+3. Elige ventas, compras o ambas operaciones y autoriza las filas válidas con las casillas.
+   Doble clic sobre una fila para ver sus datos y observaciones.
+4. Confirma explícitamente la importación. El sistema vuelve a validar las filas
+   autorizadas usando los mismos bytes revisados y solo guarda esas filas.
+   Si datos existentes impiden importar alguna de ellas, no las guarda y solicita
+   otra previsualización. Si se pierde la respuesta de la API, vuelve a previsualizar
+   antes de reintentar.
+
+Reinicia el backend y el escritorio después de actualizar el código para que ambos
+admitan la selección de filas. Los endpoints son
+`POST /api/v1/empresas/{empresa_id}/comprobantes/importacion/previsualizar` y
+`POST /api/v1/empresas/{empresa_id}/comprobantes/importacion/confirmar`.
+La confirmación del escritorio envía el archivo multipart y `filas_autorizadas`
+(lista JSON de números de fila, empezando en 2).
+
+No se genera ni modifica información en SUNAT. La importación de XML se añadirá
+en una etapa posterior.
 
 ## Pruebas
 

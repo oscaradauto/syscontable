@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from backend.app.services.comprobante_import_service import (
     ComprobanteImportService,
     ImportFileError,
+    ImportConflictError,
 )
 
 
@@ -115,6 +116,43 @@ class ComprobanteImportServiceTests(unittest.TestCase):
             {("VENTA", "01", "F001", "100")},
         )
         self.assertEqual(claves, {("VENTA", "01", "F001", "100")})
+
+    def test_confirma_solo_filas_autorizadas(self):
+        contenido = crear_csv([
+            ["VENTA", "01", "F001", "100", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
+            ["COMPRA", "01", "E001", "101", "6", "20123456789", "PROVEEDOR", "29/12/2026", "118.00"],
+        ])
+        with patch.object(self.service, "_claves_existentes", return_value=set()):
+            resultado = self.service.confirmar(1, contenido, "lote.csv", [3])
+        self.assertEqual(resultado["filas_importadas"], [3])
+        self.assertEqual(resultado["importados"], 1)
+        self.db.add.assert_called_once()
+        guardado = self.db.add.call_args.args[0]
+        self.assertEqual(guardado.numero, "101")
+        self.assertEqual(guardado.tipo_operacion, "COMPRA")
+        self.db.commit.assert_called_once()
+
+    def test_conflicto_si_fila_autorizada_dejo_de_ser_valida(self):
+        contenido = crear_csv([
+            ["VENTA", "01", "F001", "100", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
+            ["VENTA", "01", "F001", "101", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
+        ])
+        with patch.object(self.service, "_claves_existentes", return_value={("VENTA", "01", "F001", "101")}):
+            with self.assertRaises(ImportConflictError):
+                self.service.confirmar(1, contenido, "lote.csv", [2, 3])
+        self.db.add.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_rechaza_selecciones_vacias_repetidas_o_invalidas(self):
+        contenido = crear_csv([
+            ["VENTA", "01", "F001", "100", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
+        ])
+        with patch.object(self.service, "_claves_existentes", return_value=set()):
+            for seleccion in ([], [2, 2], [True], ["2"], [1], "2"):
+                with self.subTest(seleccion=seleccion):
+                    with self.assertRaises(ImportFileError):
+                        self.service.confirmar(1, contenido, "lote.csv", seleccion)
+        self.db.add.assert_not_called()
 
     def test_rechaza_archivo_con_columnas_obligatorias_ausentes(self):
         contenido = b"serie,numero\nF001,100\n"

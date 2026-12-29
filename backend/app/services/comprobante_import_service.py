@@ -411,6 +411,7 @@ class ComprobanteImportService:
         return {
             "archivo": Path(filename).name,
             "formato": formato,
+            "seleccion_filas_disponible": True,
             "total_filas": total,
             "validos": validos,
             "errores": sum(item["estado"] == "ERROR" for item in resultados),
@@ -421,12 +422,32 @@ class ComprobanteImportService:
             "filas": resultados,
         }
 
-    def confirmar(self, empresa_id, contenido, filename):
+    def confirmar(self, empresa_id, contenido, filename, filas_autorizadas=None):
         vista = self.previsualizar(empresa_id, contenido, filename)
         filas_validas = [
             fila for fila in vista["filas"] if fila["estado"] == "VALIDO"
         ]
+        if filas_autorizadas is not None:
+            if (
+                not isinstance(filas_autorizadas, list)
+                or not filas_autorizadas
+                or len(filas_autorizadas) > MAX_ROWS
+                or any(type(numero) is not int or numero < 2 for numero in filas_autorizadas)
+                or len(set(filas_autorizadas)) != len(filas_autorizadas)
+            ):
+                raise ImportFileError("Selecciona filas válidas y sin repeticiones para importar.")
+            autorizadas = set(filas_autorizadas)
+            disponibles = {fila["fila"] for fila in filas_validas}
+            if not autorizadas.issubset(disponibles):
+                raise ImportConflictError(
+                    "Las filas autorizadas ya no están disponibles para importar. "
+                    "Vuelve a previsualizar el archivo."
+                )
+            filas_validas = [
+                fila for fila in filas_validas if fila["fila"] in autorizadas
+            ]
         if not filas_validas:
+            vista["filas_importadas"] = []
             vista["importados"] = 0
             vista["mensaje"] = "No hay comprobantes válidos para importar."
             return vista
@@ -450,6 +471,7 @@ class ComprobanteImportService:
             self.db.rollback()
             raise
 
+        vista["filas_importadas"] = [fila["fila"] for fila in filas_validas]
         vista["importados"] = len(filas_validas)
         vista["mensaje"] = "Importación completada."
         return vista

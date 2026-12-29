@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 
 import requests
 
@@ -155,4 +157,39 @@ class SunatApiClient:
         return self._request(
             "PATCH",
             f"/api/v1/empresas/{empresa_id}/activar",
+        )
+
+
+    def previsualizar_importacion(
+        self, empresa_id: int, filename: str, contenido: bytes
+    ) -> dict:
+        return self._enviar_importacion(
+            empresa_id, "previsualizar", filename, contenido
+        )
+
+    def confirmar_importacion(
+        self, empresa_id: int, filename: str, contenido: bytes, filas: list[int]
+    ) -> dict:
+        if not filas or any(type(fila) is not int or fila < 2 for fila in filas):
+            raise SunatApiError("Debes autorizar al menos una fila válida.")
+        return self._enviar_importacion(
+            empresa_id, "confirmar", filename, contenido,
+            data={"filas_autorizadas": json.dumps(filas)},
+        )
+
+    def _enviar_importacion(
+        self, empresa_id: int, accion: str, filename: str, contenido: bytes, **kwargs,
+    ) -> dict:
+        extension = Path(filename).suffix.lower()
+        mime = {
+            ".csv": "text/csv",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }.get(extension)
+        if mime is None:
+            raise SunatApiError("Selecciona un archivo CSV o XLSX.")
+        return self._request(
+            "POST",
+            f"/api/v1/empresas/{empresa_id}/comprobantes/importacion/{accion}",
+            files={"archivo": (Path(filename).name, contenido, mime)},
+            **kwargs,
         )

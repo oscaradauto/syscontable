@@ -3,12 +3,15 @@
 Solo se ejecutan cuando APP_ENV=test y DATABASE_NAME=syscontable_test.
 No utilizar esta suite contra la base habitual de desarrollo o producción.
 """
+import io
+import json
 import os
 import unittest
 from datetime import date, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from backend.app.core.config import settings
 from backend.app.core.database import SessionLocal, engine
@@ -395,6 +398,46 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
             [item["numero"] for item in listado_despues.json()].count("900100"),
             1,
         )
+
+
+    def test_importacion_excel_confirma_solo_filas_autorizadas(self):
+        libro = Workbook()
+        hoja = libro.active
+        hoja.append([
+            "tipo_operacion", "tipo_comprobante", "serie", "numero",
+            "tipo_documento_contraparte", "numero_documento_contraparte",
+            "razon_social_contraparte", "fecha_emision", "base_gravada", "igv", "importe_total",
+        ])
+        hoja.append(["VENTA", "01", "FXLS", "10101", "6", "20123456789", "CLIENTE", date.today(), 100, 18, 118])
+        hoja.append(["COMPRA", "01", "EXLS", "10102", "6", "20123456789", "PROVEEDOR", date.today(), 100, 18, 118])
+        buffer = io.BytesIO()
+        libro.save(buffer)
+        archivos = {"archivo": ("lote.xlsx", buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+        base = f"{self._url()}/importacion"
+        respuesta = self.client.post(f"{base}/previsualizar", files=archivos)
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        self.assertEqual(respuesta.json()["validos"], 2)
+        confirmacion = self.client.post(
+            f"{base}/confirmar", files=archivos,
+            data={"filas_autorizadas": json.dumps([3])},
+        )
+        self.assertEqual(confirmacion.status_code, 200, confirmacion.text)
+        self.assertEqual(confirmacion.json()["filas_importadas"], [3])
+        self.assertEqual(confirmacion.json()["importados"], 1)
+        listado = self.client.get(self._url()).json()
+        guardados = {item["numero"]: item for item in listado}
+        self.assertNotIn("10101", guardados)
+        self.assertEqual(guardados["10102"]["origen"], "EXCEL")
+        self.assertEqual(guardados["10102"]["tipo_operacion"], "COMPRA")
+        self.assertEqual(guardados["10102"]["importe_total"], "118.00")
+
+        # Al intentar confirmar la misma fila, no se guarda la fila no autorizada.
+        conflicto = self.client.post(
+            f"{base}/confirmar", files=archivos,
+            data={"filas_autorizadas": json.dumps([3])},
+        )
+        self.assertEqual(conflicto.status_code, 409, conflicto.text)
+        self.assertNotIn("10101", [item["numero"] for item in self.client.get(self._url()).json()])
 
 
 if __name__ == "__main__":

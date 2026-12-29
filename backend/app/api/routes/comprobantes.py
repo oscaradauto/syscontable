@@ -1,6 +1,7 @@
+import json
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -169,13 +170,24 @@ async def previsualizar_importacion_comprobantes(
 async def confirmar_importacion_comprobantes(
     empresa_id: int,
     archivo: UploadFile = File(...),
+    filas_autorizadas: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ):
     contenido = await archivo.read(10 * 1024 * 1024 + 1)
     await archivo.close()
     service = ComprobanteImportService(db)
     try:
-        return service.confirmar(empresa_id, contenido, archivo.filename or "")
+        seleccion = None
+        if filas_autorizadas is not None:
+            try:
+                seleccion = json.loads(filas_autorizadas)
+            except json.JSONDecodeError as error:
+                raise ImportFileError("La selección de filas no es válida.") from error
+            if not isinstance(seleccion, list):
+                raise ImportFileError("La selección de filas debe ser una lista.")
+        return service.confirmar(
+            empresa_id, contenido, archivo.filename or "", seleccion
+        )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except ImportConflictError as error:
