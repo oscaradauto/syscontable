@@ -57,7 +57,8 @@ Body para SIRE:
 {
   "servicio": "sire",
   "usuario_sol": "USUARIO_SOL",
-  "clave_sol": "CLAVE_SOL"
+  "clave_sol": "CLAVE_SOL",
+  "client_secret": "CLIENT_SECRET"
 }
 ```
 
@@ -67,7 +68,8 @@ Body para GRE:
 {
   "servicio": "gre",
   "usuario_sol": "USUARIO_SOL",
-  "clave_sol": "CLAVE_SOL"
+  "clave_sol": "CLAVE_SOL",
+  "client_secret": "CLIENT_SECRET"
 }
 ```
 
@@ -77,7 +79,8 @@ Body para consulta integrada de validez CPE:
 {
   "servicio": "consulta_cpe",
   "usuario_sol": "USUARIO_SOL",
-  "clave_sol": "CLAVE_SOL"
+  "clave_sol": "CLAVE_SOL",
+  "client_secret": "CLIENT_SECRET"
 }
 ```
 
@@ -111,11 +114,10 @@ En otra terminal, iniciar la aplicación de escritorio:
 
 La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y conectar a SIRE.
 
-- Empresa nueva: ingresa Client ID y Client Secret y guarda. Se piden Usuario SOL y Clave SOL únicamente al conectar.
-- Empresa con configuración guardada: Client ID se carga de la BD y Client Secret se representa mediante una máscara fija de solo lectura (no es el valor del secreto). Ingresa solo Usuario SOL y Clave SOL y pulsa **Conectar SUNAT**. El backend descifra el Client Secret de esa empresa durante OAuth; no se envía ni la máscara ni el secreto en la solicitud del escritorio.
-- Para rotar el Client Secret, pulsa **Cambiar** y guarda el reemplazo. Cancela para recuperar el estado guardado. No se autentica mientras haya cambios sin guardar.
-- Tras una autenticación válida se guardan las credenciales SOL cifradas y se invalidan tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. No se modifica el esquema de MySQL; conserva la misma `SECRET_ENCRYPTION_KEY` que se usó para cifrar los datos existentes.
-- Clientes anteriores pueden seguir enviando explícitamente `client_secret` en la prueba de conexión; solo se guarda ese reemplazo después de una autenticación válida.
+- Empresa nueva: ingresa Client ID y Client Secret y guarda. El escritorio limpia los campos sensibles; para conectar introduce Client Secret, Usuario SOL y Clave SOL.
+- Empresa con configuración activa: Client ID se carga de MySQL. Los tres campos de credenciales aparecen vacíos y deben ingresarse en cada conexión. No hay botón Cambiar ni máscara de secreto guardado.
+- Tras una autenticación válida se guardan las tres credenciales cifradas para los servicios SIRE/GRE/CPE y se invalidan los tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. El inicio de sesión no descifra el secreto anterior.
+- La variable `SECRET_ENCRYPTION_KEY` debe ser una clave Fernet válida: se verifica antes de autenticar, ya que los servicios posteriores dependen de credenciales cifradas. Si la clave original no está disponible, respalda la base y vuelve a autenticar cada empresa con sus tres credenciales después de configurar una clave válida. No se modifica el esquema de MySQL.
 
 El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
 

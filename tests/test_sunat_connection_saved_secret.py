@@ -19,7 +19,7 @@ CLIENT_ID = "59e76bb0-8fb2-4fe4-997b-cda9e54739d4"
 CLIENT_ID_B = "9f878590-3976-4dff-bc75-89118980f150"
 
 
-class SavedSecretTests(unittest.TestCase):
+class ManualSecretTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite+pysqlite:///:memory:", poolclass=StaticPool,
                                     connect_args={"check_same_thread": False})
@@ -62,7 +62,7 @@ class SavedSecretTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response
 
-    def test_empresa_nueva_secreto_cifrado_sin_sol_y_conexion_con_dos_campos(self):
+    def test_empresa_nueva_secreto_cifrado_y_conexion_con_tres_campos(self):
         result = self.guardar()
         self.assertTrue(result.json()["credenciales_configuradas"])
         self.assertEqual(result.json()["client_id"], CLIENT_ID)
@@ -78,7 +78,7 @@ class SavedSecretTests(unittest.TestCase):
             self.assertEqual(row.usuario_sol_cifrado, "")
             self.assertEqual(row.clave_sol_cifrada, "")
         response = self.client.post(self.path()+"/probar-conexion",
-            json={"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a"})
+            json={"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a","client_secret":"secreto-empresa-a"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("token-ficticio", response.text)
         self.assertNotIn("secreto-empresa-a", response.text)
@@ -88,7 +88,7 @@ class SavedSecretTests(unittest.TestCase):
         self.assertEqual(data["password"], "clave-a")
         with Session(self.engine) as db:
             row = db.query(EmpresaSunat).filter_by(empresa_id=7).one()
-            self.assertEqual(row.client_secret_cifrado, original)
+            self.assertEqual(decrypt_secret(row.client_secret_cifrado), "secreto-empresa-a")
             self.assertEqual(decrypt_secret(row.usuario_sol_cifrado), "usu-a")
             self.assertEqual(decrypt_secret(row.clave_sol_cifrada), "clave-a")
 
@@ -100,34 +100,34 @@ class SavedSecretTests(unittest.TestCase):
             (8, "secreto-empresa-b", CLIENT_ID_B, "20111111111operador"),
         ):
             resp = self.client.post(self.path(empresa)+"/probar-conexion",
-                json={"servicio":"sire","usuario_sol":"operador","clave_sol":"clave"})
+                json={"servicio":"sire","usuario_sol":"operador","clave_sol":"clave","client_secret":secreto})
             self.assertEqual(resp.status_code, 200, resp.text)
             payload = self.post.call_args.kwargs["data"]
             self.assertEqual((payload["client_secret"], payload["client_id"], payload["username"]),
                              (secreto, client_id, username))
         self.guardar(7, "secreto-rotado")
         self.client.post(self.path()+"/probar-conexion",
-            json={"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave"})
+            json={"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave","client_secret":"secreto-rotado"})
         self.assertEqual(self.post.call_args.kwargs["data"]["client_secret"], "secreto-rotado")
         with Session(self.engine) as db:
             row = db.query(EmpresaSunat).filter_by(empresa_id=8).one()
             self.assertEqual(decrypt_secret(row.client_secret_cifrado), "secreto-empresa-b")
 
-    def test_rechazo_y_clave_cifrado_incorrecta_no_cambian_credenciales(self):
+    def test_rechazo_y_clave_cifrado_invalida_no_cambian_credenciales(self):
         self.guardar()
         with Session(self.engine) as db:
             original = db.query(EmpresaSunat).filter_by(empresa_id=7).one().client_secret_cifrado
         self.post.return_value.status_code = 401
         self.post.return_value.json.return_value = {"error":"invalid_client","error_description":"secreto-empresa-a"}
-        payload = {"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a"}
+        payload = {"servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a","client_secret":"secreto-empresa-a"}
         response = self.client.post(self.path()+"/probar-conexion", json=payload)
         self.assertEqual(response.status_code, 401)
         self.assertNotIn("secreto-empresa-a", response.text)
         self.post.reset_mock()
-        with patch.object(settings, "SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii")):
+        with patch.object(settings, "SECRET_ENCRYPTION_KEY", "clave-invalida"):
             response = self.client.post(self.path()+"/probar-conexion", json=payload)
             self.assertEqual(response.status_code, 400, response.text)
-            self.assertIn("Client Secret guardado", response.text)
+            self.assertIn("SECRET_ENCRYPTION_KEY", response.text)
         self.post.assert_not_called()
         with Session(self.engine) as db:
             row = db.query(EmpresaSunat).filter_by(empresa_id=7).one()
@@ -135,12 +135,43 @@ class SavedSecretTests(unittest.TestCase):
             self.assertEqual(row.usuario_sol_cifrado, "")
             self.assertEqual(row.clave_sol_cifrada, "")
 
-    def test_sin_configuracion_y_sol_obligatorio(self):
-        payload = {"servicio":"sire","usuario_sol":"usu","clave_sol":"clave"}
+    def test_sin_configuracion_y_tres_credenciales_obligatorias(self):
+        payload = {"servicio":"sire","usuario_sol":"usu","clave_sol":"clave","client_secret":"secreto"}
         self.assertEqual(self.client.post(self.path()+"/probar-conexion", json=payload).status_code, 404)
         self.guardar()
-        for campo in ("usuario_sol","clave_sol"):
+        for campo in ("usuario_sol","clave_sol","client_secret"):
             datos = dict(payload)
             datos.pop(campo)
             self.assertEqual(self.client.post(self.path()+"/probar-conexion", json=datos).status_code, 422)
         self.post.assert_not_called()
+
+
+    def test_recupera_configuracion_cifrada_con_otra_clave_sin_descifrar_el_secreto_anterior(self):
+        self.guardar()
+        with patch.object(settings, "SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii")):
+            response = self.client.post(self.path()+"/probar-conexion", json={
+                "servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a",
+                "client_secret":"secreto-nuevo"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.post.call_args.kwargs["data"]["client_secret"], "secreto-nuevo")
+            with Session(self.engine) as db:
+                row = db.query(EmpresaSunat).filter_by(empresa_id=7).one()
+                self.assertEqual(decrypt_secret(row.client_secret_cifrado), "secreto-nuevo")
+                self.assertEqual(decrypt_secret(row.usuario_sol_cifrado), "usu-a")
+                self.assertEqual(decrypt_secret(row.clave_sol_cifrada), "clave-a")
+                SunatOAuthService(db).obtener_token(7, "sire", force_refresh=True)
+                self.assertEqual(self.post.call_args.kwargs["data"]["client_secret"], "secreto-nuevo")
+
+    def test_configuracion_activa_sin_secreto_guardado_acepta_secreto_ingresado(self):
+        self.guardar()
+        with Session(self.engine) as db:
+            row = db.query(EmpresaSunat).filter_by(empresa_id=7).one()
+            row.client_secret_cifrado = ""
+            db.commit()
+        response = self.client.post(self.path()+"/probar-conexion", json={
+            "servicio":"sire","usuario_sol":"usu-a","clave_sol":"clave-a",
+            "client_secret":"secreto-nuevo"})
+        self.assertEqual(response.status_code, 200, response.text)
+        with Session(self.engine) as db:
+            row = db.query(EmpresaSunat).filter_by(empresa_id=7).one()
+            self.assertEqual(decrypt_secret(row.client_secret_cifrado), "secreto-nuevo")
