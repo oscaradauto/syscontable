@@ -5,7 +5,7 @@ No utilizar esta suite contra la base habitual de desarrollo o producción.
 """
 import os
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from backend.app.core.config import settings
 from backend.app.core.database import SessionLocal, engine
 from backend.app.main import app
+from backend.app.models.comprobante import Comprobante
 from backend.app.models.empresa import Empresa
 
 
@@ -37,30 +38,44 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
             )
 
         cls.db = SessionLocal()
+        cls.empresa_id = cls._crear_empresa("EMPRESA PRUEBA INTEGRACION SYSContable")
+        cls.otra_empresa_id = cls._crear_empresa("SEGUNDA EMPRESA PRUEBA INTEGRACION")
+        cls.client = TestClient(app)
+
+    @classmethod
+    def _crear_empresa(cls, razon_social):
         empresa = Empresa(
             ruc=f"{int(uuid4().int % 10**11):011d}",
-            razon_social="EMPRESA PRUEBA INTEGRACION SYSContable",
+            razon_social=razon_social,
             activo=True,
         )
         cls.db.add(empresa)
         cls.db.commit()
         cls.db.refresh(empresa)
-        cls.empresa_id = empresa.id
-        cls.client = TestClient(app)
+        return empresa.id
 
     @classmethod
     def tearDownClass(cls):
         if hasattr(cls, "client"):
             cls.client.close()
         if hasattr(cls, "db"):
-            empresa = cls.db.get(Empresa, cls.empresa_id)
-            if empresa is not None:
-                cls.db.delete(empresa)
-                cls.db.commit()
+            for empresa_id in (
+                getattr(cls, "empresa_id", None),
+                getattr(cls, "otra_empresa_id", None),
+            ):
+                if empresa_id is not None:
+                    empresa = cls.db.get(Empresa, empresa_id)
+                    if empresa is not None:
+                        cls.db.delete(empresa)
+            cls.db.commit()
             cls.db.close()
 
-    def _payload(self, serie="F001", numero="900001"):
-        return {
+    def _url(self, empresa_id=None):
+        empresa_id = empresa_id or self.empresa_id
+        return f"/api/v1/empresas/{empresa_id}/comprobantes"
+
+    def _payload(self, serie="F001", numero="900001", **changes):
+        payload = {
             "tipo_operacion": "VENTA",
             "tipo_comprobante": "01",
             "serie": serie,
@@ -75,10 +90,26 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
             "importe_total": "118.00",
             "origen": "MANUAL",
         }
+        payload.update(changes)
+        return payload
+
+    def _crear(self, payload=None, empresa_id=None):
+        response = self.client.post(
+            self._url(empresa_id),
+            json=payload or self._payload(),
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def _cambiar_estado(self, comprobante_id, estado):
+        comprobante = self.db.get(Comprobante, comprobante_id)
+        self.assertIsNotNone(comprobante)
+        comprobante.estado = estado
+        self.db.commit()
+        self.db.expire_all()
 
     def test_ciclo_crud_y_control_de_duplicados(self):
-        url = f"/api/v1/empresas/{self.empresa_id}/comprobantes"
-
+        url = self._url()
         creado = self.client.post(url, json=self._payload())
         self.assertEqual(creado.status_code, 201, creado.text)
         comprobante = creado.json()
@@ -113,24 +144,200 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
         inexistente = self.client.get(detalle_url)
         self.assertEqual(inexistente.status_code, 404, inexistente.text)
 
-    def test_registra_nota_credito_con_importes_negativos(self):
-        url = f"/api/v1/empresas/{self.empresa_id}/comprobantes"
-        payload = self._payload(serie="FC01", numero="900002")
-        payload.update({
-            "tipo_comprobante": "07",
-            "tipo_comprobante_modificado": "01",
-            "serie_modificada": "F001",
-            "numero_modificado": "900001",
-            "fecha_emision_modificada": date.today().isoformat(),
-            "base_gravada": "-100.00",
-            "igv": "-18.00",
-            "importe_total": "-118.00",
-        })
+    def test_registra_comprobante_de_compra(self):
+        payload = self._payload(
+            serie="E001",
+            numero="800001",
+            tipo_operacion="COMPRA",
+            razon_social_contraparte="PROVEEDOR DE PRUEBA",
+            numero_documento_contraparte="20111111111",
+        )
+        creado = self._crear(payload)
 
-        respuesta = self.client.post(url, json=payload)
+        self.assertEqual(creado["tipo_operacion"], "COMPRA")
+        self.assertEqual(creado["razon_social_contraparte"], "PROVEEDOR DE PRUEBA")
+
+        listado = self.client.get(self._url(), params={"tipo_operacion": "COMPRA"})
+        self.assertEqual(listado.status_code, 200, listado.text)
+        self.assertIn(creado["id"], [item["id"] for item in listado.json()])
+
+    def test_registra_nota_credito_con_importes_negativos(self):
+        payload = self._payload(
+            serie="FC01",
+            numero="900002",
+            tipo_comprobante="07",
+            tipo_comprobante_modificado="01",
+            serie_modificada="F001",
+            numero_modificado="900001",
+            fecha_emision_modificada=date.today().isoformat(),
+            base_gravada="-100.00",
+            igv="-18.00",
+            importe_total="-118.00",
+        )
+        respuesta = self.client.post(self._url(), json=payload)
         self.assertEqual(respuesta.status_code, 201, respuesta.text)
         self.assertEqual(respuesta.json()["importe_total"], "-118.00")
         self.assertEqual(respuesta.json()["tipo_comprobante_modificado"], "01")
+
+    def test_registra_nota_de_debito_con_referencia(self):
+        payload = self._payload(
+            serie="FD01",
+            numero="900003",
+            tipo_comprobante="08",
+            tipo_comprobante_modificado="01",
+            serie_modificada="F001",
+            numero_modificado="900010",
+            fecha_emision_modificada=date.today().isoformat(),
+            base_gravada="50.00",
+            igv="9.00",
+            importe_total="59.00",
+        )
+        creado = self._crear(payload)
+
+        self.assertEqual(creado["tipo_comprobante"], "08")
+        self.assertEqual(creado["importe_total"], "59.00")
+        self.assertEqual(creado["serie_modificada"], "F001")
+        self.assertEqual(creado["numero_modificado"], "900010")
+
+    def test_rechaza_referencia_incompleta_de_nota(self):
+        payload = self._payload(
+            serie="FC02",
+            numero="900004",
+            tipo_comprobante="07",
+            tipo_comprobante_modificado="01",
+            serie_modificada="F001",
+            # Falta numero_modificado y fecha_emision_modificada.
+        )
+        respuesta = self.client.post(self._url(), json=payload)
+
+        self.assertEqual(respuesta.status_code, 422, respuesta.text)
+
+    def test_bloquea_edicion_y_eliminacion_de_validados_y_conciliados(self):
+        validadado = self._crear(
+            self._payload(serie="FVAL", numero="900005")
+        )
+        conciliado = self._crear(
+            self._payload(serie="FCON", numero="900006")
+        )
+        self._cambiar_estado(validadado["id"], "VALIDADO")
+        self._cambiar_estado(conciliado["id"], "CONCILIADO")
+
+        for comprobante in (validadado, conciliado):
+            detalle_url = f"{self._url()}/{comprobante['id']}"
+            edicion = self.client.patch(
+                detalle_url,
+                json={"razon_social_contraparte": "CAMBIO NO PERMITIDO"},
+            )
+            self.assertEqual(edicion.status_code, 409, edicion.text)
+
+            eliminacion = self.client.delete(detalle_url)
+            self.assertEqual(eliminacion.status_code, 409, eliminacion.text)
+
+    def test_aislamiento_entre_empresas(self):
+        comprobante = self._crear(
+            self._payload(serie="FISO", numero="900007")
+        )
+        otra_empresa_url = self._url(self.otra_empresa_id)
+
+        listado_ajeno = self.client.get(otra_empresa_url)
+        self.assertEqual(listado_ajeno.status_code, 200, listado_ajeno.text)
+        self.assertEqual(listado_ajeno.json(), [])
+
+        detalle_ajeno = self.client.get(
+            f"{otra_empresa_url}/{comprobante['id']}"
+        )
+        self.assertEqual(detalle_ajeno.status_code, 404, detalle_ajeno.text)
+
+        edicion_ajena = self.client.patch(
+            f"{otra_empresa_url}/{comprobante['id']}",
+            json={"razon_social_contraparte": "NO DEBE MODIFICARSE"},
+        )
+        self.assertEqual(edicion_ajena.status_code, 404, edicion_ajena.text)
+
+        eliminacion_ajena = self.client.delete(
+            f"{otra_empresa_url}/{comprobante['id']}"
+        )
+        self.assertEqual(eliminacion_ajena.status_code, 404, eliminacion_ajena.text)
+
+        detalle_propio = self.client.get(
+            f"{self._url()}/{comprobante['id']}"
+        )
+        self.assertEqual(detalle_propio.status_code, 200, detalle_propio.text)
+        self.assertEqual(
+            detalle_propio.json()["razon_social_contraparte"],
+            "CLIENTE DE PRUEBA",
+        )
+
+    def test_filtros_por_operacion_estado_fechas_y_paginacion(self):
+        hoy = date.today()
+        venta_antigua = self._crear(
+            self._payload(
+                serie="FF01",
+                numero="900008",
+                fecha_emision=(hoy - timedelta(days=10)).isoformat(),
+            )
+        )
+        venta_hoy = self._crear(
+            self._payload(
+                serie="FF02",
+                numero="900009",
+                fecha_emision=hoy.isoformat(),
+            )
+        )
+        compra_hoy = self._crear(
+            self._payload(
+                serie="EF01",
+                numero="800002",
+                tipo_operacion="COMPRA",
+                fecha_emision=hoy.isoformat(),
+            )
+        )
+        self._cambiar_estado(venta_hoy["id"], "OBSERVADO")
+
+        por_operacion = self.client.get(
+            self._url(), params={"tipo_operacion": "COMPRA"}
+        )
+        self.assertEqual(por_operacion.status_code, 200, por_operacion.text)
+        ids_compra = {item["id"] for item in por_operacion.json()}
+        self.assertIn(compra_hoy["id"], ids_compra)
+        self.assertNotIn(venta_hoy["id"], ids_compra)
+
+        por_estado = self.client.get(
+            self._url(), params={"estado": "OBSERVADO"}
+        )
+        self.assertEqual(por_estado.status_code, 200, por_estado.text)
+        self.assertEqual(
+            [item["id"] for item in por_estado.json()],
+            [venta_hoy["id"]],
+        )
+
+        por_fecha = self.client.get(
+            self._url(),
+            params={
+                "fecha_desde": hoy.isoformat(),
+                "fecha_hasta": hoy.isoformat(),
+            },
+        )
+        self.assertEqual(por_fecha.status_code, 200, por_fecha.text)
+        ids_fecha = {item["id"] for item in por_fecha.json()}
+        self.assertIn(venta_hoy["id"], ids_fecha)
+        self.assertIn(compra_hoy["id"], ids_fecha)
+        self.assertNotIn(venta_antigua["id"], ids_fecha)
+
+        paginado = self.client.get(
+            self._url(), params={"tipo_operacion": "VENTA", "limit": 1}
+        )
+        self.assertEqual(paginado.status_code, 200, paginado.text)
+        self.assertEqual(len(paginado.json()), 1)
+
+        rango_invertido = self.client.get(
+            self._url(),
+            params={
+                "fecha_desde": hoy.isoformat(),
+                "fecha_hasta": (hoy - timedelta(days=1)).isoformat(),
+            },
+        )
+        self.assertEqual(rango_invertido.status_code, 400, rango_invertido.text)
 
 
 if __name__ == "__main__":
