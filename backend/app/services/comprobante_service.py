@@ -1,5 +1,4 @@
 from datetime import date
-from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -99,7 +98,7 @@ class ComprobanteService:
         comprobante_id: int,
         cambios: dict,
     ) -> Comprobante:
-        empresa = self._validar_empresa(empresa_id, exigir_activa=True)
+        self._validar_empresa(empresa_id, exigir_activa=True)
         comprobante = self.repository.get_by_id(empresa_id, comprobante_id)
         if comprobante is None:
             raise LookupError("No se encontró el comprobante solicitado.")
