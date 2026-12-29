@@ -50,3 +50,17 @@ class SireRoutesTests(unittest.TestCase):
         self.assertEqual(self.client.get(path + "/tickets/202603080000084").status_code, 200)
         inst.consultar_registro_rvie.assert_called_once_with(7, "202611", "202603080000084")
         inst.solicitar.assert_not_called()
+
+    @patch("backend.app.api.routes.sire_propuestas.SireConciliacionService")
+    def test_registro_rce_moneda_y_rutas_separadas(self, service):
+        inst = service.return_value
+        inst.solicitar_registro_rce.return_value = {"ticket": "202603080000084", "listo": False}
+        path = self.path.replace("/propuesta", "/registro").replace("rvie", "rce")
+        self.assertEqual(self.client.post(path + "/tickets?moneda=EUR").status_code, 422)
+        inst.solicitar_registro_rce.assert_not_called()
+        self.assertEqual(self.client.post(path + "/tickets?moneda=USD").status_code, 200)
+        inst.solicitar_registro_rce.assert_called_once_with(7, "202611", "USD")
+        inst.consultar_registro_rce.return_value = {"listo": False}
+        self.assertEqual(self.client.get(path + "/tickets/202603080000084").status_code, 200)
+        inst.consultar_registro_rce.assert_called_once_with(7, "202611", "202603080000084")
+        inst.solicitar.assert_not_called()

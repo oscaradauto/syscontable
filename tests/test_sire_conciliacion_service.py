@@ -158,6 +158,33 @@ class DescargaTests(unittest.TestCase):
         self.db.scalars.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_libro_presentado_rce_proceso_70_y_moneda(self):
+        self.svc._request_json.return_value = {"numTicket": TICKET}
+        self.assertEqual(self.svc.solicitar_registro_rce(7, PERIODO, "USD")["ticket"], TICKET)
+        args, kwargs = self.svc._request_json.call_args
+        self.assertTrue(args[3].endswith(f"/rce/ajustesposteriores/web/ajustesposteriores/{PERIODO}/solicitardescarga"))
+        self.assertEqual(kwargs["params"], {"codTipoArchivo": "0", "codMoneda": "USD",
+            "codProceso": "70", "codOrigen": "2", "lisPeriodos": PERIODO})
+        with self.assertRaises(ValueError):
+            self.svc.solicitar_registro_rce(7, PERIODO, "EUR")
+        body = zip_txt(b"registro RCE")
+        self.svc._request_binary = Mock(return_value=body)
+        self.svc._request_json.return_value = self.record(proceso="23")
+        with self.assertRaises(SunatApiError):
+            self.svc.consultar_registro_rce(7, PERIODO, TICKET)
+        self.svc._request_json.return_value = self.record(proceso="70", codLibro="140000")
+        self.assertFalse(self.svc.consultar_registro_rce(7, PERIODO, TICKET)["listo"])
+        self.svc._request_binary.assert_not_called()
+        self.svc._request_json.return_value = self.record(proceso="70")
+        result = self.svc.consultar_registro_rce(7, PERIODO, TICKET)
+        self.assertTrue(result["listo"])
+        self.assertEqual(result["libro"], "rce")
+        self.assertEqual(b64decode(result["archivo_b64"]), body)
+        self.assertEqual(self.svc._request_binary.call_args.args[3]["codProceso"], "70")
+        self.assertNotIn("comparacion", result)
+        self.db.scalars.assert_not_called()
+        self.db.commit.assert_not_called()
+
     def record(self, estado="06", proceso="10", **kwargs):
         return {"registros": [dict({"numTicket": TICKET, "perTributario": PERIODO,
                 "codEstadoProceso": estado, "codProceso": proceso, "desEstadoProceso": "Estado",

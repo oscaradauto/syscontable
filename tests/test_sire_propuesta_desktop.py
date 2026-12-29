@@ -148,3 +148,46 @@ class DesktopTests(unittest.TestCase):
         self.api.consultar_propuesta_sire.assert_not_called()
         self.view.ticket.setText("202603080000085")
         self.assertFalse(self.view.save_button.isEnabled())
+
+    def test_recupera_borrador_v1_sin_nueva_consulta_sunat(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        data = generar_borrador(comparacion(), "COMPLEMENTAR", "archivo anterior")
+        data.pop("fecha_comparacion_utc")
+        self.api.obtener_empresa.return_value = {"id": 7, "ruc": RUC, "activo": True}
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "borrador.json"
+            file.write_text(json.dumps(data), encoding="utf-8")
+            with patch("desktop.app.views.sire_propuesta_view.QFileDialog.getOpenFileName",
+                       return_value=(str(file), "")):
+                self.view.resume_button.click()
+                self.esperar()
+        self.assertEqual(self.view.table.rowCount(), 3)
+        self.assertEqual(self.view.decision.currentData(), "COMPLEMENTAR")
+        self.assertIn("instantánea", self.view.message.text())
+        self.assertTrue(self.view.preflight_button.isEnabled())
+        self.assertTrue(self.view.save_button.isEnabled())
+        self.assertEqual(self.view._comparison["fecha_comparacion_utc"], data["fecha_revision_utc"])
+        with patch("desktop.app.views.sire_propuesta_view.QMessageBox.information") as info:
+            self.view.preflight_button.click()
+            self.assertIn("borrador", info.call_args.args[2])
+        self.api.obtener_empresa.assert_called_once_with(7)
+        self.assertEqual(len(self.api.method_calls), 1)
+
+    def test_descarga_registro_rce_presentado(self):
+        self.view.close()
+        self.view = SireRegistroDialog(self.api, 7, "rce", PERIODO)
+        self.view.moneda.setCurrentIndex(self.view.moneda.findData("USD"))
+        self.api.solicitar_registro_rce.return_value = {"ticket": TICKET, "listo": False}
+        self.api.consultar_registro_rce.return_value = {"ticket": TICKET, "listo": True, "libro": "rce",
+            "empresa_id": 7, "periodo": PERIODO, "archivo_b64": b64encode(zip_txt(b"registro RCE")).decode()}
+        self.assertFalse(self.view.save_button.isEnabled())
+        self.view.request_button.click()
+        self.esperar()
+        self.api.solicitar_registro_rce.assert_called_once_with(7, PERIODO, "USD")
+        self.view.check_button.click()
+        self.esperar()
+        self.assertTrue(self.view.save_button.isEnabled())
+        self.api.consultar_registro_rce.assert_called_once_with(7, PERIODO, TICKET)
+        self.api.solicitar_propuesta_sire.assert_not_called()

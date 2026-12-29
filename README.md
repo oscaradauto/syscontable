@@ -147,6 +147,16 @@ en SUNAT ni guarda datos en MySQL.
    contables, por lo que debe guardarse en un lugar seguro. **No es un archivo
    de carga SUNAT ni ejecuta la decisión en SUNAT**. No registra un preliminar,
    no presenta libros y no modifica MySQL.
+5. Para retomar una revisión, vuelve a seleccionar la misma empresa, libro y
+   período, pulsa **Abrir borrador JSON** y selecciona el archivo guardado.
+   Se valida el RUC contra la empresa activa y se recuperan comparación,
+   filtros disponibles y decisión. Los importes corresponden a la instantánea
+   anterior; para datos actualizados consulta de nuevo SUNAT/MySQL.
+6. **Historial local** muestra los últimos 200 eventos por empresa, libro y
+   mes en la carpeta de datos de la aplicación de este equipo. No es historial
+   oficial ni se sincroniza con otros equipos. **Requisitos de envío** muestra
+   las verificaciones pendientes de la decisión y explica por qué está
+   bloqueado el envío (sin realizar llamadas de escritura).
 
 Criterios y límites de esta etapa:
 
@@ -260,8 +270,16 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   el reporte por período (manual RVIE v29, sección 5.27, proceso 23), consulta
   su ticket y permite guardar el ZIP. No se compara el libro presentado como
   si fuera una propuesta ni se modifica SUNAT o MySQL.
-- La descarga automática del registro RCE presentado sigue pendiente de
-  validar el endpoint específico; se indica consultar el portal SIRE.
+- Para RCE presentado, se solicita el reporte con el servicio documentado en
+  el manual RCE v28, sección 5.51 y anexo I (proceso 70). Selecciona PEN o USD,
+  solicita el ticket, consulta hasta que esté terminado y guarda el ZIP.
+  El endpoint y los parámetros están cubiertos por pruebas simuladas; todavía
+  se requiere una prueba contra SUNAT para confirmar su comportamiento real.
+- Aceptar, complementar y reemplazar siguen siendo decisiones locales, no
+  operaciones tributarias. Para habilitar el envío real se debe confirmar el
+  flujo de cada libro, ampliar el modelo con período tributario y campos
+  de los anexos de carga y validar el transporte TUS para archivos de carga.
+  No se agregan endpoints de escritura ni se envía información a SUNAT.
 - Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
   `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
   un HTTP 404 de SUNAT se intenta `exportarpropuesta` (manual v29).

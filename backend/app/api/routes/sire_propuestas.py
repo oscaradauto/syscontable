@@ -58,3 +58,14 @@ def solicitar_registro(empresa_id: int, periodo: str, db: Session = Depends(get_
 @router.get("/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets/{ticket}")
 def consultar_registro(empresa_id: int, periodo: str, ticket: str, db: Session = Depends(get_db)):
     return _ejecutar(SireConciliacionService(db).consultar_registro_rvie, empresa_id, periodo, ticket)
+
+
+@router.post("/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets")
+def solicitar_registro_rce(empresa_id: int, periodo: str, moneda: Literal["PEN", "USD"] = "PEN",
+                           db: Session = Depends(get_db)):
+    return _ejecutar(SireConciliacionService(db).solicitar_registro_rce, empresa_id, periodo, moneda)
+
+
+@router.get("/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets/{ticket}")
+def consultar_registro_rce(empresa_id: int, periodo: str, ticket: str, db: Session = Depends(get_db)):
+    return _ejecutar(SireConciliacionService(db).consultar_registro_rce, empresa_id, periodo, ticket)

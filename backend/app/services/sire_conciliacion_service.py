@@ -251,7 +251,7 @@ def comparar(propuesta, locales, libro, periodo):
 
 
 class SireConciliacionService(SunatApiService):
-    """Exporta propuestas o el reporte RVIE con tickets separados, sin registrar libros."""
+    """Exporta propuestas y registros con tickets separados, sin modificar libros."""
 
     def solicitar(self, empresa_id, libro, periodo):
         empresa = self._obtener_empresa_activa(empresa_id)
@@ -310,9 +310,29 @@ class SireConciliacionService(SunatApiService):
                     "codTipoArchivo": "0", "codProceso": "23", "codLibro": LIBROS["rvie"]})
         return self._ticket_solicitado(result)
 
-    def consultar_registro_rvie(self, empresa_id, periodo, ticket):
+    def solicitar_registro_rce(self, empresa_id, periodo, moneda="PEN"):
+        # Manual RCE 5.51: la evidencia y el anexo I identifican el
+        # proceso 70 como descarga RCE. Origen 2 = servicio web.
         self._obtener_empresa_activa(empresa_id)
-        estado, archivos = self._consultar_archivos(empresa_id, "rvie", periodo, ticket, "23")
+        validar_periodo(periodo)
+        if moneda not in ("PEN", "USD"):
+            raise ValueError("Selecciona PEN o USD para la consulta del registro RCE.")
+        token = self.oauth.obtener_token(empresa_id, "sire").access_token
+        result = self._request_json(empresa_id, "sire", "GET",
+            f"{BASE}/rce/ajustesposteriores/web/ajustesposteriores/{periodo}/solicitardescarga",
+            token, params={"codTipoArchivo": "0", "codMoneda": moneda,
+                           "codProceso": "70", "codOrigen": "2", "lisPeriodos": periodo})
+        return self._ticket_solicitado(result)
+
+    def consultar_registro_rvie(self, empresa_id, periodo, ticket):
+        return self._consultar_registro(empresa_id, "rvie", periodo, ticket, "23")
+
+    def consultar_registro_rce(self, empresa_id, periodo, ticket):
+        return self._consultar_registro(empresa_id, "rce", periodo, ticket, "70")
+
+    def _consultar_registro(self, empresa_id, libro, periodo, ticket, proceso):
+        self._obtener_empresa_activa(empresa_id)
+        estado, archivos = self._consultar_archivos(empresa_id, libro, periodo, ticket, proceso)
         if archivos is None:
             return estado
         # No interpretar el formato de libro presentado como propuesta.
@@ -326,7 +346,7 @@ class SireConciliacionService(SunatApiService):
                     z.writestr(f"parte_{i:03d}.zip", archivo)
             contenido = buffer.getvalue()
         return dict(estado, archivo_b64=b64encode(contenido).decode("ascii"),
-                    partes=len(archivos), empresa_id=empresa_id, periodo=periodo)
+                    partes=len(archivos), empresa_id=empresa_id, periodo=periodo, libro=libro)
 
     def _consultar_archivos(self, empresa_id, libro, periodo, ticket, proceso):
         validar_periodo(periodo)
@@ -338,7 +358,8 @@ class SireConciliacionService(SunatApiService):
         if not isinstance(result, dict) or not isinstance(result.get("registros"), list):
             raise SunatApiError("La respuesta de estado del ticket no tiene el formato esperado.")
         matches = [r for r in result["registros"] if isinstance(r, dict)
-                   and str(r.get("numTicket")) == ticket and str(r.get("perTributario")) == periodo]
+                   and str(r.get("numTicket")) == ticket and str(r.get("perTributario")) == periodo
+                   and (r.get("codLibro") is None or str(r["codLibro"]) == LIBROS[libro])]
         if not matches:
             return {"ticket": ticket, "estado": "Todavía no disponible para este período", "listo": False}, None
         if len(matches) != 1 or str(matches[0].get("codProceso")) != proceso:

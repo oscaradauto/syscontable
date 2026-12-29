@@ -138,6 +138,19 @@ class SunatApiClient:
             f"/api/v1/empresas/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets/{ticket}",
             timeout=max(self.timeout, 180))
 
+    def solicitar_registro_rce(self, empresa_id, periodo, moneda="PEN"):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets",
+            params={"moneda": moneda}, timeout=max(self.timeout, 90))
+
+    def consultar_registro_rce(self, empresa_id, periodo, ticket):
+        return self._request("GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets/{ticket}",
+            timeout=max(self.timeout, 180))
+
+    def obtener_empresa(self, empresa_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}")
+
     def comparar_propuesta_archivo(self, empresa_id, libro, periodo, filename, contenido):
         return self._request("POST",
             f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/comparar-archivo",

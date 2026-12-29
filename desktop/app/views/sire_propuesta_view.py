@@ -1,12 +1,11 @@
 """Ventana de revisión SIRE. Las decisiones se exportan como borradores locales."""
-import json
 from base64 import b64decode
 from io import BytesIO
 from zipfile import is_zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, QStandardPaths
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
@@ -15,6 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.services.sire_revision_local import (
+    anotar_historial, guardar_borrador, leer_borrador, leer_historial, ruta_historial, verificar_preparacion,
+)
 
 
 ESTADOS = {
@@ -42,6 +44,7 @@ def generar_borrador(comparacion, decision, fuente):
     return {
         "version": 1, "estado": "BORRADOR_NO_ENVIADO", "decision": decision,
         "fecha_revision_utc": datetime.now(timezone.utc).isoformat(),
+        "fecha_comparacion_utc": comparacion.get("fecha_comparacion_utc") or datetime.now(timezone.utc).isoformat(),
         "empresa_id": comparacion["empresa_id"], "ruc": comparacion["ruc"],
         "libro": comparacion["libro"], "periodo": comparacion["periodo"], "fuente": fuente,
         "criterio_local": comparacion["criterio_local"], "conteos": comparacion["conteos"],
@@ -75,13 +78,57 @@ class _Task(QRunnable):
             self.signals.result.emit(result)
 
 
-class SirePropuestaDialog(QDialog):
+class _HistorialLocal:
+    """Historial de la aplicación, no constancia de SUNAT."""
+    def _historial_path(self):
+        root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        if not root:
+            raise OSError("No se encontró una carpeta de datos local.")
+        return ruta_historial(root, self.empresa_id, self.libro, self.periodo)
+
+    def _anotar(self, accion, resultado, ticket=None, decision=None):
+        try:
+            anotar_historial(self._historial_path(), accion, resultado, ticket, decision)
+        except (OSError, ValueError):
+            self.message.setText(self.message.text() + " No se pudo escribir el historial local.")
+
+    def _mostrar_historial(self):
+        try:
+            eventos = leer_historial(self._historial_path())
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Historial local", str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.resize(850, 460)
+        dialog.setWindowTitle(f"Historial local {self.libro.upper()} · {self.periodo}")
+        layout = QVBoxLayout(dialog)
+        aviso = QLabel("Últimos 200 eventos de este equipo y período. "
+                       "No constituye un registro oficial de operaciones SUNAT.")
+        aviso.setWordWrap(True)
+        layout.addWidget(aviso)
+        table = QTableWidget(len(eventos), 5)
+        table.setHorizontalHeaderLabels(["Fecha UTC", "Acción", "Resultado", "Ticket", "Decisión"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        for row, evento in enumerate(eventos):
+            for col, key in enumerate(("fecha_utc", "accion", "resultado", "ticket", "decision")):
+                table.setItem(row, col, QTableWidgetItem(str(evento.get(key) or "—")))
+        layout.addWidget(table)
+        cerrar = QPushButton("Cerrar")
+        cerrar.clicked.connect(dialog.accept)
+        layout.addWidget(cerrar)
+        dialog.exec()
+
+
+class SirePropuestaDialog(QDialog, _HistorialLocal):
     def __init__(self, api, empresa_id, libro, periodo, estado_periodo, parent=None):
         super().__init__(parent)
         self.api, self.empresa_id, self.libro, self.periodo = api, empresa_id, libro, periodo
         self._busy = False
         self._task = None
         self._comparison = None
+        self._recuperado = False
         self._source = ""
         self._filtered = []
         self._page = 0
@@ -118,6 +165,15 @@ class SirePropuestaDialog(QDialog):
         self.file_button.clicked.connect(self._open_file)
         controls.addWidget(self.file_button)
         layout.addLayout(controls)
+        acciones = QHBoxLayout()
+        self.resume_button = QPushButton("Abrir borrador JSON")
+        self.resume_button.clicked.connect(self._open_draft)
+        acciones.addWidget(self.resume_button)
+        self.history_button = QPushButton("Historial local")
+        self.history_button.clicked.connect(self._mostrar_historial)
+        acciones.addWidget(self.history_button)
+        acciones.addStretch()
+        layout.addLayout(acciones)
         self.message = QLabel("Solicita la propuesta sin filtros o recupera un ticket existente. También puedes abrir el archivo original de SUNAT.")
         self.message.setWordWrap(True)
         self.message.setTextFormat(Qt.TextFormat.PlainText)
@@ -184,6 +240,9 @@ class SirePropuestaDialog(QDialog):
         self.save_button = QPushButton("Guardar borrador local")
         self.save_button.clicked.connect(self._save)
         decision_row.addWidget(self.save_button)
+        self.preflight_button = QPushButton("Requisitos de envío")
+        self.preflight_button.clicked.connect(self._preflight)
+        decision_row.addWidget(self.preflight_button)
         self.close_button = QPushButton("Cerrar")
         self.close_button.clicked.connect(self.reject)
         decision_row.addWidget(self.close_button)
@@ -218,9 +277,12 @@ class SirePropuestaDialog(QDialog):
         self.ticket.setEnabled(not self._busy)
         self.check_button.setEnabled(not self._busy and self.ticket.text().strip().isdigit())
         self.file_button.setEnabled(not self._busy)
+        self.resume_button.setEnabled(not self._busy)
+        self.history_button.setEnabled(not self._busy)
         self.filter.setEnabled(ready)
         self.decision.setEnabled(ready)
         self.save_button.setEnabled(ready and bool(self.decision.currentData()))
+        self.preflight_button.setEnabled(ready and bool(self.decision.currentData()))
         self.detail_button.setEnabled(ready and self.table.currentRow() >= 0 and self.table.rowCount() > 0)
         self.close_button.setEnabled(not self._busy)
         self.previous.setEnabled(ready and self._page > 0)
@@ -228,6 +290,7 @@ class SirePropuestaDialog(QDialog):
 
     def _clear(self):
         self._comparison = None
+        self._recuperado = False
         self._source = ""
         self._filtered = []
         self._page = 0
@@ -259,6 +322,7 @@ class SirePropuestaDialog(QDialog):
     def _error(self, message):
         self._finish()
         self.message.setText(f"No se pudo completar: {message}")
+        self._anotar("Revisión de propuesta", "Error", self.ticket.text().strip())
 
     def _request_ticket(self):
         self.ticket.clear()
@@ -276,6 +340,7 @@ class SirePropuestaDialog(QDialog):
             return
         self.ticket.setText(ticket)
         self.message.setText(f"Ticket {ticket} generado. Pulsa Consultar ticket y comparar para verificar si terminó.")
+        self._anotar("Solicitar propuesta", "Ticket generado", ticket)
 
     def _consult_ticket(self):
         ticket = self.ticket.text().strip()
@@ -290,8 +355,11 @@ class SirePropuestaDialog(QDialog):
         if result.get("listo") is not True:
             self.message.setText(f"Ticket {result.get('ticket', '')}: {result.get('estado', 'sin estado')}. "
                                  "Puedes consultar nuevamente sin generar otro ticket.")
+            self._anotar("Consultar propuesta", "Ticket no terminado", self.ticket.text().strip())
             return
         self._show_comparison(result.get("comparacion"), f"Ticket SUNAT {result.get('ticket', '')}")
+        if self._comparison is not None:
+            self._anotar("Consultar propuesta", "Comparación completada", self.ticket.text().strip())
 
     def _open_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Abrir propuesta SUNAT", "", "Propuesta SUNAT (*.txt *.zip)")
@@ -315,6 +383,33 @@ class SirePropuestaDialog(QDialog):
     def _file_result(self, result):
         self._finish()
         self._show_comparison(result, f"Archivo seleccionado: {self._filename}")
+        if self._comparison is not None:
+            self._anotar("Abrir propuesta", "Comparación completada")
+
+    def _open_draft(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir borrador local", "", "Borrador JSON (*.json)")
+        if not path:
+            return
+        # Validar identidad actual a través de la API y abrir el archivo en
+        # el trabajador. No importar los candidatos ni escribir en MySQL.
+        self.ticket.clear()
+        self._start(self._load_draft, (path,), self._draft_result, "Verificando el borrador y la empresa activa...")
+
+    def _load_draft(self, path):
+        empresa = self.api.obtener_empresa(self.empresa_id)
+        return leer_borrador(path, empresa, self.empresa_id, self.libro, self.periodo)
+
+    def _draft_result(self, result):
+        self._finish()
+        self._show_comparison(result["comparacion"], result["fuente"])
+        if self._comparison is None:
+            return
+        self._recuperado = True
+        self.decision.setCurrentIndex(self.decision.findData(result["decision"]))
+        self.message.setText(f"Borrador recuperado. Comparación guardada el {result['comparacion']['fecha_comparacion_utc']}. "
+                             "Es una instantánea; vuelve a consultar SUNAT y MySQL antes de decidir.")
+        self.scope.setText(self.scope.text() + " Los importes recuperados no se han actualizado.")
+        self._anotar("Abrir borrador", "Restaurado sin envío", decision=result["decision"])
 
     def _show_comparison(self, result, source):
         if (not isinstance(result, dict) or not isinstance(result.get("filas"), list)
@@ -322,7 +417,8 @@ class SirePropuestaDialog(QDialog):
                 or result.get("libro") != self.libro or result.get("periodo") != self.periodo):
             self.message.setText("La API devolvió una comparación que no corresponde a esta sesión.")
             return
-        self._comparison, self._source = result, source
+        self._comparison, self._source = dict(result), source
+        self._comparison.setdefault("fecha_comparacion_utc", datetime.now(timezone.utc).isoformat())
         self.message.setText(f"{source} · RUC {result['ruc']}. Comparación completada. Doble clic sobre una fila para ver sus datos.")
         conteos = result["conteos"]
         self.summary.setText(" · ".join(f"{ESTADOS[k][0]}: {conteos.get(k, 0)}" for k in ESTADOS))
@@ -410,6 +506,17 @@ class SirePropuestaDialog(QDialog):
             self.decision_message.setText("Sin envío ni cambios en MySQL o SUNAT.")
         self._buttons()
 
+    def _preflight(self):
+        if not self._comparison or not self.decision.currentData():
+            return
+        decision = self.decision.currentData()
+        pendientes = verificar_preparacion(self._comparison, decision, self._recuperado)
+        mensaje = "\n".join(f"• {p}" for p in pendientes)
+        QMessageBox.information(self, "Preparación de envío · bloqueado",
+            f"{self.libro.upper()} / {self.periodo} · {decision}\n\n"
+            f"{mensaje}\n\nEsta versión solo permite guardar borradores. No se ha enviado nada.")
+        self._anotar("Requisitos de envío", "Envío bloqueado", decision=decision)
+
     def _save(self):
         if self._comparison is None or not self.decision.currentData():
             return
@@ -426,13 +533,14 @@ class SirePropuestaDialog(QDialog):
         if not path:
             return
         try:
-            Path(path).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError as exc:
+            guardar_borrador(path, result)
+        except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Borrador local", f"No se pudo guardar: {exc}")
             return
         self.message.setText("Borrador guardado localmente. No se envió ninguna decisión a SUNAT.")
+        self._anotar("Guardar borrador", "Guardado sin envío", self.ticket.text().strip(), decision)
 
-class SireRegistroDialog(QDialog):
+class SireRegistroDialog(QDialog, _HistorialLocal):
     """La descarga del libro presentado es independiente de la propuesta."""
 
     def __init__(self, api, empresa_id, libro, periodo, parent=None):
@@ -450,30 +558,41 @@ class SireRegistroDialog(QDialog):
         note = QLabel("SUNAT informa que este período ya está presentado. No corresponde preparar una nueva decisión de aceptación, complemento o reemplazo de la propuesta.")
         note.setWordWrap(True)
         layout.addWidget(note)
-        self.message = QLabel("Solicita el archivo del registro presentado. La consulta no modifica SUNAT ni MySQL."
-                              if libro == "rvie" else
-                              "Por ahora, descarga el registro RCE presentado desde el portal SIRE. "
-                              "La consulta automática del registro RCE necesita validar el servicio de descarga; no se utilizará el endpoint de propuesta.")
+        self.message = QLabel("Solicita el archivo del registro presentado. La consulta no modifica SUNAT ni MySQL.")
         self.message.setWordWrap(True)
         self.message.setTextFormat(Qt.TextFormat.PlainText)
-        if libro == "rvie":
-            controls = QHBoxLayout()
-            self.request_button = QPushButton("Solicitar registro RVIE")
-            self.request_button.setObjectName("primary")
-            self.request_button.clicked.connect(self._request_ticket)
-            controls.addWidget(self.request_button)
-            self.ticket = QLineEdit()
-            self.ticket.setPlaceholderText("Ticket del registro")
-            self.ticket.setMaxLength(20)
-            self.ticket.textChanged.connect(self._ticket_edited)
-            controls.addWidget(self.ticket, 1)
-            self.check_button = QPushButton("Consultar ticket")
-            self.check_button.clicked.connect(self._consult_ticket)
-            controls.addWidget(self.check_button)
-            self.save_button = QPushButton("Guardar ZIP")
-            self.save_button.clicked.connect(self._save)
-            controls.addWidget(self.save_button)
-            layout.addLayout(controls)
+        controls = QHBoxLayout()
+        self.moneda = QComboBox()
+        self.moneda.addItem("PEN · soles", "PEN")
+        self.moneda.addItem("USD · dólares", "USD")
+        if libro == "rce":
+            controles_moneda = QHBoxLayout()
+            controles_moneda.addWidget(QLabel("Moneda solicitada:"))
+            controles_moneda.addWidget(self.moneda, 1)
+            layout.addLayout(controles_moneda)
+            self.message.setText("RCE: selecciona la moneda solicitada. Verifica el contenido del ZIP al descargarlo.")
+            self.moneda.currentIndexChanged.connect(self._moneda_changed)
+        else:
+            self.moneda.hide()
+        self.request_button = QPushButton(f"Solicitar registro {libro.upper()}")
+        self.request_button.setObjectName("primary")
+        self.request_button.clicked.connect(self._request_ticket)
+        controls.addWidget(self.request_button)
+        self.ticket = QLineEdit()
+        self.ticket.setPlaceholderText("Ticket del registro")
+        self.ticket.setMaxLength(20)
+        self.ticket.textChanged.connect(self._ticket_edited)
+        controls.addWidget(self.ticket, 1)
+        self.check_button = QPushButton("Consultar ticket")
+        self.check_button.clicked.connect(self._consult_ticket)
+        controls.addWidget(self.check_button)
+        self.save_button = QPushButton("Guardar ZIP")
+        self.save_button.clicked.connect(self._save)
+        controls.addWidget(self.save_button)
+        layout.addLayout(controls)
+        self.history_button = QPushButton("Historial local")
+        self.history_button.clicked.connect(self._mostrar_historial)
+        layout.addWidget(self.history_button)
         layout.addWidget(self.message)
         layout.addStretch()
         self.close_button = QPushButton("Cerrar")
@@ -485,14 +604,20 @@ class SireRegistroDialog(QDialog):
 
     def _buttons(self, *_):
         self.close_button.setEnabled(not self._busy)
-        if self.libro != "rvie":
-            return
+        self.moneda.setEnabled(not self._busy)
+        self.history_button.setEnabled(not self._busy)
         self.request_button.setEnabled(not self._busy)
         self.ticket.setEnabled(not self._busy)
         self.check_button.setEnabled(not self._busy and self.ticket.text().strip().isascii()
                                      and self.ticket.text().strip().isdigit()
                                      and 10 <= len(self.ticket.text().strip()) <= 20)
         self.save_button.setEnabled(not self._busy and self._archivo is not None)
+
+    def _moneda_changed(self, *_):
+        self.ticket.clear()
+        self._archivo = None
+        self.message.setText("Moneda cambiada. Solicita un nuevo ticket o ingresa uno existente.")
+        self._buttons()
 
     def _ticket_edited(self, *_):
         self._archivo = None
@@ -528,11 +653,15 @@ class SireRegistroDialog(QDialog):
     def _error(self, message):
         self._finish()
         self.message.setText(f"No se pudo completar la descarga del registro: {message}")
+        self._anotar("Descarga de registro", "Error", self.ticket.text().strip())
 
     def _request_ticket(self):
         self.ticket.clear()
-        self._start(self.api.solicitar_registro_rvie, (self.empresa_id, self.periodo),
-                    self._ticket_created, "Solicitando el registro presentado a SUNAT...")
+        if self.libro == "rvie":
+            fn, args = self.api.solicitar_registro_rvie, (self.empresa_id, self.periodo)
+        else:
+            fn, args = self.api.solicitar_registro_rce, (self.empresa_id, self.periodo, self.moneda.currentData())
+        self._start(fn, args, self._ticket_created, "Solicitando el registro presentado a SUNAT...")
 
     def _ticket_created(self, result):
         self._finish()
@@ -542,9 +671,11 @@ class SireRegistroDialog(QDialog):
             return
         self.ticket.setText(ticket)
         self.message.setText(f"Ticket {ticket} generado. Pulsa Consultar ticket para verificar si está listo.")
+        self._anotar("Solicitar registro", "Ticket generado", ticket)
 
     def _consult_ticket(self):
-        self._start(self.api.consultar_registro_rvie, (self.empresa_id, self.periodo, self.ticket.text().strip()),
+        fn = self.api.consultar_registro_rvie if self.libro == "rvie" else self.api.consultar_registro_rce
+        self._start(fn, (self.empresa_id, self.periodo, self.ticket.text().strip()),
                     self._ticket_result, "Consultando ticket del registro presentado...")
 
     def _ticket_result(self, result):
@@ -554,8 +685,10 @@ class SireRegistroDialog(QDialog):
             return
         if result.get("listo") is not True:
             self.message.setText(f"Ticket {result['ticket']}: {result.get('estado', 'sin estado')}. Consulta nuevamente sin generar otro ticket.")
+            self._anotar("Consultar registro", "Ticket no terminado", self.ticket.text().strip())
             return
-        if result.get("empresa_id") != self.empresa_id or result.get("periodo") != self.periodo:
+        if (result.get("empresa_id") != self.empresa_id or result.get("periodo") != self.periodo
+                or result.get("libro", "rvie") != self.libro):
             self.message.setText("El archivo no corresponde a la empresa o al período seleccionado.")
             return
         try:
@@ -568,13 +701,14 @@ class SireRegistroDialog(QDialog):
         self._archivo = data
         self.message.setText("Registro listo. Guarda el ZIP en tu equipo. "
                              "No se ha interpretado como propuesta ni se ha comparado con MySQL.")
+        self._anotar("Consultar registro", "ZIP recibido", self.ticket.text().strip())
         self._buttons()
 
     def _save(self):
         if self._archivo is None or self._busy:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar registro RVIE presentado",
-            f"RVIE_{self.periodo}_{self.ticket.text().strip()}.zip", "ZIP (*.zip)")
+        path, _ = QFileDialog.getSaveFileName(self, f"Guardar registro {self.libro.upper()} presentado",
+            f"{self.libro.upper()}_{self.periodo}_{self.ticket.text().strip()}.zip", "ZIP (*.zip)")
         if not path:
             return
         try:
@@ -583,3 +717,4 @@ class SireRegistroDialog(QDialog):
             QMessageBox.warning(self, "Descarga del registro", f"No se pudo guardar: {exc}")
             return
         self.message.setText("ZIP guardado en tu equipo. Sin cambios en SUNAT ni MySQL.")
+        self._anotar("Guardar registro", "ZIP guardado", self.ticket.text().strip())
