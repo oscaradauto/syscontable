@@ -345,5 +345,57 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
         self.assertEqual(rango_invertido.status_code, 400, rango_invertido.text)
 
 
+    def test_previsualiza_y_confirma_importacion_csv_sin_duplicar(self):
+        self._crear(
+            self._payload(serie="FCVS", numero="900099")
+        )
+        contenido = (
+            "tipo_operacion,tipo_comprobante,serie,numero,"
+            "tipo_documento_contraparte,numero_documento_contraparte,"
+            "razon_social_contraparte,fecha_emision,importe_total\n"
+            "VENTA,01,FCVS,900100,6,20123456789,CLIENTE NUEVO,29/12/2026,118.00\n"
+            "VENTA,01,FCVS,900099,6,20123456789,CLIENTE EXISTENTE,29/12/2026,118.00\n"
+            "VENTA,01,FCVS,900100,6,20123456789,CLIENTE REPETIDO,29/12/2026,118.00\n"
+        ).encode("utf-8")
+        archivos = {"archivo": ("lote.csv", contenido, "text/csv")}
+        base = f"{self._url()}/importacion"
+
+        vista = self.client.post(
+            f"{base}/previsualizar",
+            files=archivos,
+        )
+        self.assertEqual(vista.status_code, 200, vista.text)
+        self.assertEqual(vista.json()["validos"], 1)
+        self.assertEqual(vista.json()["duplicados_bd"], 1)
+        self.assertEqual(vista.json()["duplicados_archivo"], 1)
+
+        listado_antes = self.client.get(
+            self._url(),
+            params={"tipo_operacion": "VENTA"},
+        )
+        self.assertEqual(listado_antes.status_code, 200, listado_antes.text)
+        self.assertNotIn(
+            "900100",
+            [item["numero"] for item in listado_antes.json()],
+        )
+
+        confirmacion = self.client.post(
+            f"{base}/confirmar",
+            files=archivos,
+        )
+        self.assertEqual(confirmacion.status_code, 200, confirmacion.text)
+        self.assertEqual(confirmacion.json()["importados"], 1)
+
+        listado_despues = self.client.get(
+            self._url(),
+            params={"tipo_operacion": "VENTA"},
+        )
+        self.assertEqual(listado_despues.status_code, 200, listado_despues.text)
+        self.assertEqual(
+            [item["numero"] for item in listado_despues.json()].count("900100"),
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
