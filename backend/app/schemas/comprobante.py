@@ -98,15 +98,12 @@ class ComprobanteBase(BaseModel):
             valor is not None for valor in referencias
         ):
             raise ValueError("Debes completar todos los datos del comprobante original.")
-
         if self.tipo_comprobante in TIPOS_NOTA and not all(
             valor is not None for valor in referencias
         ):
             raise ValueError("Las notas de crédito y débito deben indicar el comprobante original.")
-
         if self.codigo_moneda != "PEN" and self.tipo_cambio is None:
             raise ValueError("El tipo de cambio es obligatorio cuando la moneda no es PEN.")
-
         if self.tipo_documento_contraparte == "6":
             if not self.numero_documento_contraparte.isdigit() or len(self.numero_documento_contraparte) != 11:
                 raise ValueError("El RUC de la contraparte debe tener 11 dígitos.")
@@ -151,6 +148,11 @@ class ComprobanteUpdate(ComprobanteBase):
     isc: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
     otros_tributos: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
     otros_cargos: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
+
+    @model_validator(mode="after")
+    def validar_reglas_comprobante(self):
+        # La validación completa se realiza al combinar los cambios con el registro actual.
+        return self
 
     @model_validator(mode="after")
     def validar_cambios(self):
