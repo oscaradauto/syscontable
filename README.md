@@ -387,3 +387,69 @@ Fuentes técnicas: [Anexos RVIE RS 112-2021](https://www.sunat.gob.pe/legislacio
 [modificación Anexo 3](https://www.sunat.gob.pe/legislacion/superin/2023/anexoIII-000138-2023.pdf),
 [Anexos RCE RS 040-2022](https://www.sunat.gob.pe/legislacion/superin/2022/anexo-040-2022.pdf)
 y manuales de servicios web RVIE v32 / RCE v29 (octubre 2026).
+
+### Fase 5: vista previa exacta y laboratorio sin conexión
+
+La vista **Vista previa TXT** se habilita si existe una revisión LISTO de
+complemento o reemplazo que corresponde a la decisión elegida. Recupera el ZIP
+de esa revisión, comprueba SHA-256, nombre, único TXT, cantidad de registros,
+campos, UTF-8 y CRLF. Permite recorrer los registros por índice, inspeccionar cada
+campo (incluidos los vacíos), la línea delimitada exacta y los totales en PEN.
+Guarda el TXT sin reconstruirlo; **Guardar ZIP para validar** conserva
+exactamente el ZIP revisado. Guardar TXT no equivale a guardar el ZIP ni a
+validarlo en SUNAT.
+
+Para ensayar sin backend, credenciales SOL ni MySQL, desde la raíz del
+repositorio con el entorno virtual activo y las dependencias del proyecto:
+
+```powershell
+python -m desktop.sire_laboratorio
+```
+
+1. Selecciona RVIE o RCE y el escenario **Válido**; abre la revisión simulada.
+2. Pulsa **Solicitar descarga**, luego **Consultar ticket y comparar** hasta
+   obtener la comparación (primera consulta pendiente, segunda lista).
+3. Selecciona **Complementar propuesta**, pulsa **Preparar complemento**,
+   indica 01 y confirma la preparación local. Pulsa **Revisar / seguir operación**
+   hasta LISTO. Abre **Vista previa TXT**, guarda el TXT y después el ZIP.
+4. Repite con **Reemplazar propuesta** y con el otro libro. Resultado esperado:
+
+   | Libro | Acción | Anexo | Registros | Campos por registro |
+   | --- | --- | --- | --- | --- |
+   | RVIE | Complementar | 2 | 1 | 50 |
+   | RVIE | Reemplazar | 3 | 2 | 33 |
+   | RCE | Complementar | 8 | 1 | 76 |
+   | RCE | Reemplazar | 11 | 2 | 37 |
+
+   En ambos reemplazos, un registro exclusivo de la propuesta simulada queda
+   fuera. Comprueba el aviso, el número de registros y la huella del ZIP.
+5. Repite el complemento con **Observado** (debe bloquearse por período/perfil)
+   y **Sin candidatos locales** (debe bloquearse por falta de candidatos).
+   Puedes corregir período y perfil en el detalle de un comprobante del escenario
+   observado, volver a comparar y preparar otro archivo.
+
+El laboratorio utiliza servicios del motor real con una propuesta determinista
+y SQLite en memoria, una base nueva por escenario. No crea conexiones SUNAT
+ni MySQL y bloquea cualquier envío, incluso si las banderas reales estuvieran
+habilitadas. No lee ni escribe los comprobantes reales. El historial de prueba
+es temporal; los archivos guardados permanecen en la carpeta de pruebas
+sugerida `%USERPROFILE%\syscontable-sire-PRUEBAS\<sesión>` o en la ubicación
+elegida. Tienen RUC y documentos ficticios: **nunca cargar a SUNAT**. No
+requiere migraciones adicionales ni modificar el .env.
+
+Pruebas de desarrollo (comparación byte a byte con referencias sintéticas,
+manifiestos alterados, casos observados e interacción con la interfaz):
+
+```powershell
+python -m unittest tests.test_sire_archivo tests.test_sire_archivo_preview tests.test_sire_laboratorio tests.test_sire_propuesta_desktop -v
+```
+
+**Validación externa pendiente:** el [PVSIRE oficial](https://cpe.sunat.gob.pe/programa-validador-sire-pvsire)
+valida archivos de reemplazo, no los de complemento. Para esa comprobación usa
+únicamente un archivo de reemplazo con datos permitidos y auténticos de una
+empresa autorizada, cuyo RUC coincida con el del validador. Selecciona el libro
+correcto, valida el TXT o ZIP sin enviar el registro, conserva el reporte y
+corrige toda observación. Los archivos sintéticos del laboratorio no sirven
+como prueba de aceptación oficial. No habilites los envíos por pasar las
+pruebas locales; tampoco se certifican con ellas todos los casos tributarios
+fuera del alcance descrito arriba.
