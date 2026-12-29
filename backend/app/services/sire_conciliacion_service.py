@@ -257,7 +257,7 @@ class SireConciliacionService(SunatApiService):
         empresa = self._obtener_empresa_activa(empresa_id)
         validar_periodo(periodo)
         token = self.oauth.obtener_token(empresa_id, "sire").access_token
-        endpoint = "exportarpropuesta" if libro == "rvie" else "exportacioncomprobantepropuesta"
+        endpoint = "exportapropuesta" if libro == "rvie" else "exportacioncomprobantepropuesta"
         params = {"codTipoArchivo": "0"}
         if libro == "rce":
             params["codOrigenEnvio"] = "2"
@@ -266,13 +266,13 @@ class SireConciliacionService(SunatApiService):
                 result = self._request_json(empresa_id, "sire", "GET",
                     f"{BASE}/{libro}/propuesta/web/propuesta/{periodo}/{endpoint}", token, params=params)
             except SunatApiError as error:
-                # RVIE v29 documenta exportarpropuesta; v27 documenta
-                # exportapropuesta. Solo probar la variante ante un 404 real,
+                # El manual vigente RVIE v31 (5.18) indica exportapropuesta.
+                # v29 documentaba exportarpropuesta. Solo probar la variante ante un 404 real,
                 # nunca ante errores de permiso, validación o servidor.
                 if libro != "rvie" or error.upstream_status != 404:
                     raise
                 result = self._request_json(empresa_id, "sire", "GET",
-                    f"{BASE}/rvie/propuesta/web/propuesta/{periodo}/exportapropuesta", token, params=params)
+                    f"{BASE}/rvie/propuesta/web/propuesta/{periodo}/exportarpropuesta", token, params=params)
         except SunatApiError as exc:
             # Solo los códigos documentados para ausencia de registros, sin otros
             # errores de validación, permiten comparar una propuesta vacía.

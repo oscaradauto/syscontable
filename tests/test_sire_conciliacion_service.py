@@ -107,7 +107,7 @@ class DescargaTests(unittest.TestCase):
 
     def test_solicitudes_diferentes_por_libro(self):
         self.svc._request_json.return_value = {"numTicket": TICKET}
-        for libro, endpoint in [("rvie", "exportarpropuesta"), ("rce", "exportacioncomprobantepropuesta")]:
+        for libro, endpoint in [("rvie", "exportapropuesta"), ("rce", "exportacioncomprobantepropuesta")]:
             result = self.svc.solicitar(7, libro, PERIODO)
             self.assertEqual(result["ticket"], TICKET)
             self.assertTrue(self.svc._request_json.call_args.args[3].endswith(endpoint))
@@ -121,12 +121,13 @@ class DescargaTests(unittest.TestCase):
             with self.assertRaises(SunatApiError):
                 self.svc.solicitar(7, "rvie", PERIODO)
             self.assertEqual(self.svc._request_json.call_count, 1)
+            self.assertTrue(self.svc._request_json.call_args.args[3].endswith("/exportapropuesta"))
         self.svc._request_json.reset_mock()
         self.svc._request_json.side_effect = [SunatApiError("HTTP 404", upstream_status=404),
                                              {"numTicket": TICKET}]
         self.assertEqual(self.svc.solicitar(7, "rvie", PERIODO)["ticket"], TICKET)
-        self.assertTrue(self.svc._request_json.call_args_list[0].args[3].endswith("/exportarpropuesta"))
-        self.assertTrue(self.svc._request_json.call_args_list[1].args[3].endswith("/exportapropuesta"))
+        self.assertTrue(self.svc._request_json.call_args_list[0].args[3].endswith("/exportapropuesta"))
+        self.assertTrue(self.svc._request_json.call_args_list[1].args[3].endswith("/exportarpropuesta"))
         self.svc._request_json.reset_mock()
         self.svc._request_json.side_effect = SunatApiError("HTTP 404", upstream_status=404)
         with self.assertRaises(SunatApiError):

@@ -168,7 +168,7 @@ Criterios y límites de esta etapa:
 - La ausencia de registros solo se interpreta como propuesta vacía cuando el
   servicio oficial la indica expresamente con códigos documentados; no ante
   archivos inválidos ni otros errores HTTP.
-- Basado en manuales API SIRE Ventas v29 (5.16–5.18) y Compras v29
+- Basado en manuales API SIRE Ventas v31 (5.16–5.18) y Compras v29
   (5.31, 5.32 y 5.34), disponibles en
   https://cpe.sunat.gob.pe/node/158. Las pruebas HTTP usan respuestas simuladas;
   validar formatos y estados de los archivos reales antes de habilitar
@@ -262,8 +262,10 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   si fuera una propuesta ni se modifica SUNAT o MySQL.
 - La descarga automática del registro RCE presentado sigue pendiente de
   validar el endpoint específico; se indica consultar el portal SIRE.
-- Para RVIE pendiente, se utiliza la ruta de exportación de propuesta del
-  manual v29; solo ante un HTTP 404 de SUNAT se intenta la variante del
-  manual v27. No hay reintento de ruta ante permisos o validaciones.
+- Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
+  `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
+  un HTTP 404 de SUNAT se intenta `exportarpropuesta` (manual v29).
+  No hay reintento de ruta ante permisos, validaciones o errores 500. Un
+  HTTP 500 de SUNAT no significa que la propuesta esté vacía.
 - Los rechazos muestran el HTTP original y los códigos de SUNAT disponibles.
   No se devuelve el cuerpo bruto ni el token de autenticación.
