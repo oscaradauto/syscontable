@@ -118,7 +118,7 @@ class ComprobanteImportService:
 
     @staticmethod
     def _valor_texto(value):
-        if value is None:
+        if value is None or str(value).strip() == "":
             return None
         if isinstance(value, float) and value.is_integer():
             return str(int(value))
@@ -280,6 +280,8 @@ class ComprobanteImportService:
         for campo, valor in fila.items():
             if campo in CAMPOS_TEXTO:
                 texto = self._valor_texto(valor)
+                if campo == "codigo_moneda" and texto is None:
+                    texto = "PEN"
                 if campo in {"tipo_comprobante", "tipo_comprobante_modificado"} and texto and texto.isdigit():
                     texto = texto.zfill(2)
                 datos[campo] = texto.upper() if campo in {
