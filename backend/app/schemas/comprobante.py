@@ -14,16 +14,13 @@ class ComprobanteBase(BaseModel):
     tipo_comprobante: str = Field(min_length=2, max_length=2)
     serie: str = Field(min_length=1, max_length=20)
     numero: str = Field(min_length=1, max_length=20)
-
     tipo_comprobante_modificado: str | None = Field(default=None, min_length=2, max_length=2)
     serie_modificada: str | None = Field(default=None, min_length=1, max_length=20)
     numero_modificado: str | None = Field(default=None, min_length=1, max_length=20)
     fecha_emision_modificada: date | None = None
-
     tipo_documento_contraparte: str | None = Field(default=None, min_length=1, max_length=2)
     numero_documento_contraparte: str = Field(min_length=1, max_length=15)
     razon_social_contraparte: str = Field(min_length=1, max_length=200)
-
     fecha_emision: date
     fecha_vencimiento: date | None = None
     codigo_moneda: str = Field(default="PEN", min_length=3, max_length=3)
@@ -56,7 +53,9 @@ class ComprobanteBase(BaseModel):
 
     @field_validator("tipo_operacion")
     @classmethod
-    def validar_tipo_operacion(cls, value: str) -> str:
+    def validar_tipo_operacion(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.upper()
         if value not in {"VENTA", "COMPRA"}:
             raise ValueError("El tipo de operación debe ser VENTA o COMPRA.")
@@ -71,7 +70,9 @@ class ComprobanteBase(BaseModel):
 
     @field_validator("codigo_moneda")
     @classmethod
-    def validar_moneda(cls, value: str) -> str:
+    def validar_moneda(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("El código de moneda es obligatorio.")
         value = value.upper()
         if len(value) != 3 or not value.isalpha():
             raise ValueError("El código de moneda debe contener tres letras.")
@@ -112,7 +113,6 @@ class ComprobanteBase(BaseModel):
         if self.tipo_documento_contraparte == "1":
             if not self.numero_documento_contraparte.isdigit() or len(self.numero_documento_contraparte) != 8:
                 raise ValueError("El DNI de la contraparte debe tener 8 dígitos.")
-
         return self
 
 
@@ -125,6 +125,8 @@ class ComprobanteCreate(ComprobanteBase):
     @field_validator("origen")
     @classmethod
     def validar_origen(cls, value: str) -> str:
+        if not isinstance(value, str):
+            raise ValueError("El origen debe ser MANUAL, EXCEL, CSV o XML.")
         value = value.strip().upper()
         if value not in {"MANUAL", "EXCEL", "CSV", "XML"}:
             raise ValueError("El origen debe ser MANUAL, EXCEL, CSV o XML.")
@@ -142,7 +144,6 @@ class ComprobanteUpdate(ComprobanteBase):
     razon_social_contraparte: str | None = None
     fecha_emision: date | None = None
     importe_total: Decimal | None = None
-
     base_gravada: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
     base_exonerada: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
     base_inafecta: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
