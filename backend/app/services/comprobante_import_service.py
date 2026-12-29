@@ -143,7 +143,10 @@ class ComprobanteImportService:
                     texto = texto.replace(",", "")
             elif "," in texto:
                 texto = texto.replace(",", ".")
-            return Decimal(texto)
+            resultado = Decimal(texto)
+            if not resultado.is_finite():
+                raise InvalidOperation
+            return resultado
         except (InvalidOperation, ValueError):
             raise ValueError(f"{campo}: ingresa un importe numérico válido.") from None
 
