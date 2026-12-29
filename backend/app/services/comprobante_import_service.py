@@ -189,7 +189,13 @@ class ComprobanteImportService:
             dialecto = csv.Sniffer().sniff(muestra, delimiters=",;\t|")
         except csv.Error:
             dialecto = csv.excel
-        filas = list(csv.reader(io.StringIO(texto), dialecto))
+        filas = []
+        for fila in csv.reader(io.StringIO(texto), dialecto):
+            filas.append(fila)
+            if len(filas) > MAX_ROWS + 1:
+                raise ImportFileError(
+                    f"El archivo supera el máximo de {MAX_ROWS} comprobantes por importación."
+                )
         return filas
 
     def _leer_excel(self, contenido: bytes):
@@ -274,6 +280,8 @@ class ComprobanteImportService:
         for campo, valor in fila.items():
             if campo in CAMPOS_TEXTO:
                 texto = self._valor_texto(valor)
+                if campo in {"tipo_comprobante", "tipo_comprobante_modificado"} and texto and texto.isdigit():
+                    texto = texto.zfill(2)
                 datos[campo] = texto.upper() if campo in {
                     "tipo_operacion", "tipo_comprobante", "serie",
                     "tipo_comprobante_modificado", "serie_modificada",
