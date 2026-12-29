@@ -106,6 +106,16 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.assertEqual(resultado["filas"][0]["datos"]["tipo_documento_contraparte"], None)
         self.assertEqual(resultado["filas"][0]["datos"]["codigo_moneda"], "PEN")
 
+    def test_normaliza_claves_existentes_para_comparacion(self):
+        self.db.execute.return_value.all.return_value = [
+            ("VENTA", "01", "f001", "100"),
+        ]
+        claves = self.service._claves_existentes(
+            1,
+            {("VENTA", "01", "F001", "100")},
+        )
+        self.assertEqual(claves, {("VENTA", "01", "F001", "100")})
+
     def test_rechaza_archivo_con_columnas_obligatorias_ausentes(self):
         contenido = b"serie,numero\nF001,100\n"
         with self.assertRaises(ImportFileError):
