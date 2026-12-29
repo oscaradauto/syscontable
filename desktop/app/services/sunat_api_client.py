@@ -152,9 +152,9 @@ class SunatApiClient:
         return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",
                              json={"periodo_tributario": periodo})
 
-    def preparar_operacion_sire(self, empresa_id, libro, periodo, accion):
+    def preparar_operacion_sire(self, empresa_id, libro, periodo, accion, correlativo=1):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones",
-                             json={"accion": accion}, timeout=max(self.timeout, 90))
+                             json={"accion": accion, "correlativo": correlativo}, timeout=max(self.timeout, 90))
 
     def listar_operaciones_sire(self, empresa_id, libro, periodo):
         return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones")
@@ -163,9 +163,21 @@ class SunatApiClient:
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/revisar",
                              timeout=max(self.timeout, 90))
 
-    def ejecutar_operacion_sire(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella):
+    def ejecutar_operacion_sire(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella, huella_archivo=None):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/ejecutar",
-                             json={"confirmacion": confirmacion, "huella": huella}, timeout=max(self.timeout, 120))
+                             json={"confirmacion": confirmacion, "huella": huella, "huella_archivo": huella_archivo}, timeout=max(self.timeout, 240))
+
+    def guardar_datos_sire(self, empresa_id, comprobante_id, datos):
+        return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",
+                             json={"datos_sire": datos})
+
+    def descargar_archivo_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/archivo",
+                             timeout=max(self.timeout, 180))
+
+    def descargar_reporte_sire(self, empresa_id, libro, periodo, operacion_id, indice):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/reportes/{indice}",
+                             timeout=max(self.timeout, 180))
 
     def seguimiento_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/seguimiento",

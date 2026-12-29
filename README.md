@@ -274,9 +274,9 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   solicita el ticket, consulta hasta que esté terminado y guarda el ZIP.
   El endpoint y los parámetros están cubiertos por pruebas simuladas; todavía
   se requiere una prueba contra SUNAT para confirmar su comportamiento real.
-- Aceptar cuenta con un flujo controlado de preparación, confirmación y
-  seguimiento. Complementar y reemplazar continúan siendo decisiones locales
-  y exportación de candidatos hasta completar los anexos de carga.
+- Aceptar, complementar y reemplazar cuentan con preparación y seguimiento
+  controlado. La carga tiene además una bandera propia desactivada por defecto;
+  el generador solo cubre el subconjunto descrito a continuación.
 - Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
   `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
   un HTTP 404 de SUNAT se intenta `exportarpropuesta` (manual v29).
@@ -287,10 +287,11 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
 
 ### Preparación y auditoría del SIRE
 
-1. Haz respaldo de MySQL y detén el backend. Ejecuta `python -m alembic upgrade head`
-   (nueva revisión `e1b7c492a830`). Añade período tributario nullable, índice,
-   tablas `sire_operaciones` y `sire_eventos`. No se imputan períodos históricos.
-2. Mantén `SIRE_ENVIO_HABILITADO=false` en el .env en las primeras pruebas.
+1. Haz respaldo de MySQL y detén el backend. Ejecuta `python -m alembic upgrade head`.
+   La revisión `e1b7c492a830` añade período tributario y auditoría; la revisión
+   `f3a8d216c740` añade el perfil SIRE nullable y los manifiestos. No se infieren
+   períodos ni perfiles históricos.
+2. Mantén `SIRE_ENVIO_HABILITADO=false` y `SIRE_CARGA_HABILITADA=false` en el .env.
    Reinicia backend y escritorio. El envío también requiere API en loopback.
 3. En un período **No Presentado**, selecciona **Preparar aceptación** y luego
    **Revisar / seguir operación** cuando SUNAT genere el ticket. Revisa diferencias,
@@ -306,15 +307,12 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
    genera el libro automáticamente. El operador debe revisar la propuesta completa
    en SUNAT; la huella verifica la instantánea revisada y los datos locales, no
    garantiza que la propuesta externa no haya cambiado después de exportarse.
-6. Una reserva única en MySQL impide otro intento de aceptación para el mismo
-   contexto. No reintentes si hay estado ENVIANDO o RESULTADO_INCIERTO: comprueba
+6. Una reserva única en MySQL impide otro intento de cualquiera de las tres
+   acciones para el mismo contexto. No reintentes si hay estado ENVIANDO o RESULTADO_INCIERTO: comprueba
    directamente en SUNAT. El ticket terminado no es constancia de presentación.
    No se implementa una anulación o desbloqueo automático de la reserva.
-7. Complementar/reemplazar: **Exportar candidatos CSV** genera un archivo de
-   revisión, no un TXT/ZIP oficial. Falta completar y validar los campos del
-   anexo aplicable (incluidas clasificaciones de crédito fiscal RCE y demás
-   datos específicos por libro); el adaptador TUS es interno, sin ruta ni
-   botón de carga habilitados. Sin movimiento y no domiciliados no se automatizan.
+7. **Exportar candidatos CSV** sigue siendo un archivo de trabajo, no un
+   archivo de carga. Para generar el TXT/ZIP usa el siguiente flujo.
 
 Los eventos guardan contexto, estado, fechas UTC, ticket y huella mediante la
 operación asociada. No almacenan token ni credenciales; no son una constancia
@@ -323,3 +321,69 @@ tiene autenticación de usuarios). No exponer la API local a otras máquinas.
 Los ensayos de aceptación, seguimiento y TUS utilizan SUNAT simulado, no libros
 reales. Documentación oficial: https://cpe.sunat.gob.pe/node/158 (RVIE v32,
 RCE v29).
+
+
+### Preparación de complemento y reemplazo mediante TXT/ZIP
+
+**No habilites el envío durante la validación.** Para empezar utiliza RVIE y un
+período No Presentado con propuesta disponible y comprobantes locales de prueba.
+No utilices datos inventados en un envío real.
+
+1. Solicita y compara la propuesta como antes. En el detalle del comprobante
+   local editable, asigna el período tributario y vuelve a comparar. Pulsa
+   **Configurar datos SIRE del comprobante local**. Indica forma de emisión,
+   confirma el alcance ordinario y, en RCE, selecciona el destino de toda la base
+   e IGV (DG/DGNG/DNG) y la clasificación de compras o NO_APLICA. Nunca se
+   deducen estos datos del importe, tipo de comprobante o serie. Las ediciones
+   posteriores de datos contables limpian el perfil salvo nueva confirmación.
+2. Elige **Complementar** o **Reemplazar** en Decisión de trabajo. Pulsa
+   **Preparar complemento** (indica el correlativo real, 01–99) o
+   **Preparar reemplazo**. La API solicita un nuevo ticket de revisión y registra
+   la operación MySQL. Pulsa **Revisar / seguir operación** hasta obtener LISTO
+   o ARCHIVO_OBSERVADO. En **Ver validaciones** aparecen los motivos por
+   comprobante; no se produce un archivo parcial.
+3. **Guardar ZIP para validar** genera y descarga el ZIP con un único TXT,
+   nombre oficial, SHA-256 y número de registros. Conserva su nombre.
+   Reemplazo utiliza todos los locales del período; verifica el conteo de
+   exclusivos SUNAT que quedarían fuera. Complemento utiliza solo exclusivos
+   locales y bloquea diferencias/ambigüedades. Los datos se revalidan antes de
+   descargar y antes de ejecutar.
+4. Para reemplazo, prueba el archivo con el [Programa Validador SIRE (PVSIRE)](https://cpe.sunat.gob.pe/programa-validador-sire-pvsire).
+   PVSIRE no valida complementos. Para complemento revisa los requisitos del
+   anexo correspondiente y el correlativo. La generación usa UTF-8, CRLF y
+   palote final; el formato debe confirmarse con el software oficial. Si el
+   formato no es aceptado, no habilites la carga: conserva el reporte para corregir.
+5. Por seguridad, la carga TUS requiere **ambas** banderas verdaderas, API local,
+   revisión vigente (15 minutos), hash de la comparación y del ZIP, reserva
+   atómica y frase explícita. Para reemplazo, la frase incluye libro completo
+   y PVSIRE validado; es una declaración humana, no una integración automática
+   con PVSIRE. Para RCE también se exige ausencia de no domiciliados.
+   No habilitar en este ciclo de pruebas. Tras un envío, **Revisar / seguir
+   operación** consulta exactamente el ticket y proceso; al terminar, permite
+   descargar los reportes de SUNAT sin interpretarlos como aceptación definitiva.
+   Un resultado incierto no permite reintentos ni otra decisión para el período.
+
+| Operación | Anexo | Campos generados | Nombre TXT |
+| --- | --- | --- | --- |
+| RVIE complemento | 2 | 50 | RUC-CPF-AAAAMM-NN.txt |
+| RVIE reemplazo | 3 | 33 (sin campos de libre uso) | LE + RUC + AAAAMM00140400021112.txt |
+| RCE complemento (nuevos CP) | 8 | 76 | RUC-CP-AAAAMM-NN.txt |
+| RCE reemplazo | 11 | 37 (sin campos de libre uso) | LE + RUC + AAAAMM00080400021112.txt |
+
+Alcance actual: documentos individuales válidos en PEN, emitidos en el mismo
+mes, con importes ordinarios positivos o NC negativas (referencia individual
+del mismo mes), contraparte identificada y perfil explícito. RVIE: tipos
+01/03/07/08; RCE: 01/07/08 y clasificación sin reparto entre destinos.
+Complemento solo físico autorizado; reemplazo físico/electrónico. No se
+automatizan notas de otros períodos, documentos anulados, moneda extranjera,
+ISC, IVAP, ICBPER, exportación, no domiciliados, consolidaciones, detracciones,
+atribuciones, beneficios especiales, complementación de campos de documentos
+ya propuestos, exclusiones/inclusiones, propuestas sin movimiento, generación,
+presentación o reversión del libro. El validador local no certifica validez
+tributaria; no se han ejecutado cargas reales ni PVSIRE desde este entorno.
+
+Fuentes técnicas: [Anexos RVIE RS 112-2021](https://www.sunat.gob.pe/legislacion/superin/2021/anexo-112-2021.pdf),
+[modificación Anexo 2](https://www.sunat.gob.pe/legislacion/superin/2023/anexoII-000138-2023.pdf),
+[modificación Anexo 3](https://www.sunat.gob.pe/legislacion/superin/2023/anexoIII-000138-2023.pdf),
+[Anexos RCE RS 040-2022](https://www.sunat.gob.pe/legislacion/superin/2022/anexo-040-2022.pdf)
+y manuales de servicios web RVIE v32 / RCE v29 (octubre 2026).

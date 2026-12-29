@@ -109,9 +109,15 @@ class ComprobanteService:
 
         # Validar el documento completo después de combinar los cambios parciales.
         datos_actuales = {
-            campo: getattr(comprobante, campo)
+            campo: getattr(comprobante, campo, None)
             for campo in ComprobanteBase.model_fields
         }
+        # Una edición de datos contables invalida la confirmación anterior,
+        # salvo que la solicitud incluya un nuevo perfil explícito.
+        if "datos_sire" not in cambios and any(
+            k != "datos_sire" and datos_actuales.get(k) != v for k, v in cambios.items()
+        ):
+            datos_actuales["datos_sire"] = None
         datos_actuales.update(cambios)
         datos_actuales["origen"] = comprobante.origen
         datos_actuales["archivo_origen"] = comprobante.archivo_origen

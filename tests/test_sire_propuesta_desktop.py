@@ -82,6 +82,41 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.view.review_button.isEnabled())
         self.api.ejecutar_operacion_sire.assert_not_called()
 
+    def test_prepara_complemento_y_guarda_zip_sin_envio(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from PySide6.QtWidgets import QMessageBox
+        from tests.test_sire_archivo import generar, comp, doc
+        a = generar(comp(doc()))
+        op = dict(empresa_id=7, libro="rvie", periodo=PERIODO, ruc=RUC, id="op-2",
+                  estado="REVISION_PENDIENTE", accion="COMPLEMENTAR", ticket_revision=TICKET,
+                  envio_habilitado=False)
+        self.api.preparar_operacion_sire.return_value = op
+        self.api.revisar_operacion_sire.return_value = dict(op, estado="LISTO",
+            comparacion=comparacion(), archivo=a.resumen())
+        self.api.descargar_archivo_sire.return_value = dict(a.resumen(),
+            archivo_b64=b64encode(a.contenido).decode())
+        self.view._show_comparison(comparacion(), "Prueba")
+        self.view.decision.setCurrentIndex(self.view.decision.findData("COMPLEMENTAR"))
+        self.assertEqual(self.view.prepare_button.text(), "Preparar complemento")
+        with patch("desktop.app.views.sire_propuesta_view.QInputDialog.getInt", return_value=(1, True)), \
+             patch("desktop.app.views.sire_propuesta_view.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            self.view.prepare_button.click()
+            self.esperar()
+        self.api.preparar_operacion_sire.assert_called_once_with(7, "rvie", PERIODO, "COMPLEMENTAR", 1)
+        self.view.review_button.click()
+        self.esperar()
+        self.assertTrue(self.view.zip_button.isEnabled())
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / a.nombre
+            with patch("desktop.app.views.sire_propuesta_view.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+                self.view.zip_button.click()
+                self.esperar()
+            self.assertEqual(path.read_bytes(), a.contenido)
+        self.assertEqual(self.view.table.rowCount(), 3)
+        self.assertFalse(self.view.send_button.isEnabled())
+        self.api.ejecutar_operacion_sire.assert_not_called()
+
     def test_ticket_comparacion_filtro_decision_sin_envio(self):
         self.assertFalse(self.view.save_button.isEnabled())
         self.view.request_button.click()

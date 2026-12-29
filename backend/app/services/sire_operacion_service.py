@@ -4,6 +4,8 @@ Aceptar inicia el preliminar, no genera/presenta el libro. Una respuesta
 ambigua nunca se reintenta: requiere conciliar el resultado en SUNAT.
 """
 from datetime import datetime, timedelta, timezone
+from base64 import b64encode
+import re
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -19,9 +21,21 @@ from backend.app.services.sire_conciliacion_service import (
 )
 from backend.app.services.sunat_api_service import SunatApiError
 from backend.app.services.comprobante_service import ConflictError
+from backend.app.services.sire_archivo import ArchivoInvalido, generar_archivo
+from backend.app.services.sire_tus import PROCESOS, cargar_zip_propuesta
 
 VIGENCIA = timedelta(minutes=15)
-ENVIOS = {"ACEPTAR": "2"}
+ACCIONES = {"ACEPTAR", "COMPLEMENTAR", "REEMPLAZAR"}
+
+
+def proceso(libro, accion):
+    return "2" if accion == "ACEPTAR" else PROCESOS.get((libro, accion))
+
+
+def clave_reserva(empresa_id, ruc, libro, periodo):
+    # Conserva la clave histórica :ACEPTAR para evitar carreras con reservas
+    # anteriores. La misma clave protege las tres acciones, no solo aceptación.
+    return f"{empresa_id}:{ruc}:{libro}:{periodo}:ACEPTAR"
 
 
 def utc():
@@ -87,14 +101,20 @@ class SireOperacionService(SireConciliacionService):
     def _datos(self, op):
         result = {k: getattr(op, k) for k in (
             "id", "empresa_id", "ruc", "libro", "periodo", "accion", "estado",
-            "ticket_revision", "ticket_operacion", "huella", "cantidad", "codigo_sunat")}
+            "ticket_revision", "ticket_operacion", "huella", "cantidad", "codigo_sunat",
+            "correlativo", "archivo", "errores_archivo")}
         for k in ("fecha_creacion", "fecha_revision", "fecha_envio", "fecha_actualizacion"):
             d = getattr(op, k)
             result[k] = d.replace(tzinfo=timezone.utc).isoformat() if d else None
-        result["envio_habilitado"] = bool(enviar_habilitado())
+        result["envio_habilitado"] = bool(enviar_habilitado() and (
+            op.accion == "ACEPTAR" or settings.SIRE_CARGA_HABILITADA))
         result["confirmacion"] = f"{op.accion} {op.ruc} {op.libro.upper()} {op.periodo}"
         if op.libro == "rce":
             result["confirmacion"] += " SIN NO DOMICILIADOS"
+        if op.accion == "COMPLEMENTAR":
+            result["confirmacion"] += " ARCHIVO REVISADO"
+        elif op.accion == "REEMPLAZAR":
+            result["confirmacion"] += " LIBRO COMPLETO PVSIRE VALIDADO"
         return result
 
     def listar(self, empresa_id, libro, periodo):
@@ -112,17 +132,19 @@ class SireOperacionService(SireConciliacionService):
         return [dict(estado=e.estado, codigo_sunat=e.codigo_sunat,
                      fecha_utc=e.fecha_utc.replace(tzinfo=timezone.utc).isoformat()) for e in events]
 
-    def preparar(self, empresa_id, libro, periodo, accion):
+    def preparar(self, empresa_id, libro, periodo, accion, correlativo=1):
         empresa = self._contexto(empresa_id, libro, periodo)
-        if accion != "ACEPTAR":
-            raise ValueError("Complementar/reemplazar requieren un archivo tributario validado; no están habilitados para envío.")
+        if accion not in ACCIONES:
+            raise ValueError("Acción SIRE no reconocida.")
+        if type(correlativo) is not int or not 1 <= correlativo <= 99:
+            raise ValueError("Correlativo de carga fuera de 01–99.")
         self._verificar_periodo(empresa_id, libro, periodo)
         # No enviar si ya existe un intento, incluso si se perdió su respuesta.
-        clave = f"{empresa_id}:{empresa.ruc}:{libro}:{periodo}:ACEPTAR"
+        clave = clave_reserva(empresa_id, empresa.ruc, libro, periodo)
         if self.db.scalar(select(SireOperacion.id).where(SireOperacion.clave_envio == clave)):
-            raise ConflictError("Ya existe un intento de aceptación. Consulta su historial; no se reenviará automáticamente.")
+            raise ConflictError("Ya existe un intento de operación para este libro y período. Consulta su historial.")
         op = SireOperacion(id=str(uuid4()), empresa_id=empresa_id, ruc=empresa.ruc, libro=libro,
-                           periodo=periodo, accion=accion, estado="PREPARANDO", fecha_creacion=utc(),
+                           periodo=periodo, accion=accion, correlativo=correlativo, estado="PREPARANDO", fecha_creacion=utc(),
                            fecha_actualizacion=utc())
         self.db.add(op)
         self._evento(op, "PREPARANDO")
@@ -140,7 +162,7 @@ class SireOperacionService(SireConciliacionService):
 
     def _transicion_revision(self, op, estado, **valores):
         cambio = self.db.execute(update(SireOperacion).where(
-            SireOperacion.id == op.id, SireOperacion.estado.in_(("REVISION_PENDIENTE", "LISTO")),
+            SireOperacion.id == op.id, SireOperacion.estado.in_(("REVISION_PENDIENTE", "LISTO", "ARCHIVO_OBSERVADO")),
             SireOperacion.clave_envio.is_(None)).values(
             estado=estado, fecha_actualizacion=utc(), **valores))
         if cambio.rowcount != 1:
@@ -152,7 +174,7 @@ class SireOperacionService(SireConciliacionService):
 
     def revisar(self, empresa_id, libro, periodo, operacion_id):
         op = self._operacion(empresa_id, libro, periodo, operacion_id)
-        if op.estado not in ("REVISION_PENDIENTE", "LISTO"):
+        if op.estado not in ("REVISION_PENDIENTE", "LISTO", "ARCHIVO_OBSERVADO"):
             return self._datos(op)
         if utc() - op.fecha_creacion > VIGENCIA:
             self._transicion_revision(op, "REVISION_VENCIDA")
@@ -164,15 +186,57 @@ class SireOperacionService(SireConciliacionService):
         if not comparacion["total_sunat"]:
             self._transicion_revision(op, "SIN_MOVIMIENTO_NO_HABILITADO")
             return self._datos(op)
-        self._transicion_revision(op, "LISTO", huella=huella_comparacion(comparacion),
-                                  cantidad=comparacion["total_sunat"], fecha_revision=utc())
+        huella = huella_comparacion(comparacion)
+        if op.accion == "ACEPTAR":
+            self._transicion_revision(op, "LISTO", huella=huella,
+                                      cantidad=comparacion["total_sunat"], fecha_revision=utc())
+        else:
+            try:
+                paquete = self._generar(op, comparacion)
+            except ArchivoInvalido as exc:
+                self._transicion_revision(op, "ARCHIVO_OBSERVADO", huella=None, archivo=None,
+                    cantidad=None, errores_archivo=exc.errores, fecha_revision=utc())
+            except ValueError as exc:
+                self._transicion_revision(op, "ARCHIVO_OBSERVADO", huella=None, archivo=None,
+                    cantidad=None, errores_archivo=[str(exc)], fecha_revision=utc())
+            else:
+                self._transicion_revision(op, "LISTO", huella=huella, archivo=paquete.resumen(),
+                    cantidad=paquete.cantidad, errores_archivo=None, fecha_revision=utc())
         return dict(self._datos(op), comparacion=comparacion)
 
-    def ejecutar(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella):
+    def _generar(self, op, comparacion):
+        empresa = self._contexto(op.empresa_id, op.libro, op.periodo)
+        return generar_archivo(comparacion, op.ruc, empresa.razon_social, op.libro,
+                               op.periodo, op.accion, op.correlativo)
+
+    def _verificar_archivo(self, op, comparacion):
+        if not op.archivo:
+            raise ConflictError("No hay un manifiesto de carga validado.")
+        try:
+            paquete = self._generar(op, comparacion)
+        except ValueError as exc:
+            raise ConflictError("Los datos del archivo cambiaron o ya no son válidos.") from exc
+        if paquete.resumen() != op.archivo:
+            raise ConflictError("El archivo cambió. Prepara una nueva revisión.")
+        return paquete
+
+    def descargar_archivo(self, empresa_id, libro, periodo, operacion_id):
+        op = self._operacion(empresa_id, libro, periodo, operacion_id)
+        if op.accion == "ACEPTAR" or op.estado != "LISTO" or utc() - op.fecha_creacion > VIGENCIA:
+            raise ConflictError("Se necesita una revisión de archivo vigente y lista.")
+        result = self.consultar(empresa_id, libro, periodo, op.ticket_revision)
+        if not result.get("listo") or huella_comparacion(result["comparacion"]) != op.huella:
+            raise ConflictError("La comparación cambió; vuelve a revisar.")
+        paquete = self._verificar_archivo(op, result["comparacion"])
+        return dict(paquete.resumen(), archivo_b64=b64encode(paquete.contenido).decode("ascii"))
+
+    def ejecutar(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella, huella_archivo=None):
         op = self._operacion(empresa_id, libro, periodo, operacion_id)
         if not enviar_habilitado():
             raise ConflictError("Envíos desactivados. La revisión no modifica SUNAT.")
-        if op.accion != "ACEPTAR" or op.estado != "LISTO":
+        if op.accion != "ACEPTAR" and not settings.SIRE_CARGA_HABILITADA:
+            raise ConflictError("Carga de archivos desactivada; valida el formato antes de habilitarla.")
+        if op.accion not in ACCIONES or op.estado != "LISTO":
             raise ConflictError("La operación no está lista o ya fue intentada.")
         if confirmacion != self._datos(op)["confirmacion"] or not op.huella or huella != op.huella:
             raise ValueError("La confirmación o la huella de revisión no coincide.")
@@ -183,10 +247,15 @@ class SireOperacionService(SireConciliacionService):
         result = self.consultar(empresa_id, libro, periodo, op.ticket_revision)
         if not result.get("listo") or huella_comparacion(result["comparacion"]) != huella:
             raise ConflictError("Cambió la comparación. Vuelve a revisar los registros antes del envío.")
+        paquete = None
+        if op.accion != "ACEPTAR":
+            paquete = self._verificar_archivo(op, result["comparacion"])
+            if huella_archivo != op.archivo["sha256"]:
+                raise ValueError("Confirma la huella exacta del ZIP revisado.")
         token = self.oauth.obtener_token(empresa_id, "sire").access_token
         if utc() - op.fecha_creacion > VIGENCIA:
             raise ConflictError("La revisión venció; solicita otra propuesta.")
-        clave = f"{empresa_id}:{op.ruc}:{libro}:{periodo}:ACEPTAR"
+        clave = clave_reserva(empresa_id, op.ruc, libro, periodo)
         # Reserva atómica antes de la llamada externa. La clave única también
         # impide dos operaciones distintas para la misma aceptación.
         try:
@@ -201,8 +270,17 @@ class SireOperacionService(SireConciliacionService):
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise ConflictError("Ya existe un envío de aceptación para este período.") from exc
+            raise ConflictError("Ya existe un intento de envío para este libro y período.") from exc
         self.db.refresh(op)
+        if paquete is not None:
+            try:
+                op.ticket_operacion = cargar_zip_propuesta(token, op.ruc, libro, periodo, op.accion,
+                                                            paquete.nombre, paquete.contenido)
+            except (SunatApiError, ValueError):
+                self._evento(op, "RESULTADO_INCIERTO")
+                return self._datos(op)
+            self._evento(op, "TICKET_RECIBIDO")
+            return self._datos(op)
         endpoint = "rvie/propuesta/web/propuesta" if libro == "rvie" else "rce/propuesta/web/registroslibros"
         accion = "aceptapropuesta" if libro == "rvie" else "aceptarpropuesta"
         try:
@@ -224,8 +302,23 @@ class SireOperacionService(SireConciliacionService):
 
     def seguimiento(self, empresa_id, libro, periodo, operacion_id):
         op = self._operacion(empresa_id, libro, periodo, operacion_id)
-        if not op.ticket_operacion or op.accion not in ENVIOS:
+        if not op.ticket_operacion or proceso(libro, op.accion) is None:
             return self._datos(op)
+        record, _ = self._ticket_operacion(op)
+        if record is None:
+            return self._datos(op)
+        codigo = str(record.get("codEstadoProceso") or "").zfill(2)
+        if not codigo.isdigit() or len(codigo) != 2:
+            raise SunatApiError("Estado de ticket no reconocido.")
+        estado = "TERMINADO_VERIFICAR" if codigo == "06" else "TICKET_RECIBIDO"
+        if op.estado != estado or op.codigo_sunat != codigo:
+            self._evento(op, estado, codigo)
+        reportes = self._reportes(record)
+        descripcion = str(record.get("desEstadoProceso") or "")[:120]
+        return dict(self._datos(op), descripcion_sunat=descripcion, reportes=reportes)
+
+    def _ticket_operacion(self, op):
+        empresa_id, libro, periodo = op.empresa_id, op.libro, op.periodo
         token = self.oauth.obtener_token(empresa_id, "sire").access_token
         result = self._request_json(empresa_id, "sire", "GET", f"{MASIVO}/consultaestadotickets",
             token, params={"perIni": periodo, "perFin": periodo, "page": 1, "perPage": 20,
@@ -236,15 +329,45 @@ class SireOperacionService(SireConciliacionService):
         matches = [r for r in registros if isinstance(r, dict)
                    and str(r.get("numTicket")) == op.ticket_operacion
                    and str(r.get("perTributario")) == periodo
-                   and str(r.get("codProceso")) == ENVIOS[op.accion]
+                   and str(r.get("codProceso")) == proceso(libro, op.accion)
                    and (r.get("codLibro") is None or str(r["codLibro"]) == LIBROS[libro])]
         if len(matches) != 1:
-            return self._datos(op)
-        codigo = str(matches[0].get("codEstadoProceso") or "").zfill(2)
-        if not codigo.isdigit() or len(codigo) != 2:
-            raise SunatApiError("Estado de ticket no reconocido.")
-        # Estado 06 significa procesamiento terminado, no acredita generación.
-        estado = "TERMINADO_VERIFICAR" if codigo == "06" else "TICKET_RECIBIDO"
-        if op.estado != estado or op.codigo_sunat != codigo:
-            self._evento(op, estado, codigo)
-        return self._datos(op)
+            return None, token
+        return matches[0], token
+
+    @staticmethod
+    def _reportes(record):
+        reportes = record.get("archivoReporte") or []
+        if not isinstance(reportes, list) or len(reportes) > 100:
+            raise SunatApiError("Metadatos de reportes no reconocidos.")
+        resultado, nombres = [], set()
+        for r in reportes:
+            if not isinstance(r, dict):
+                raise SunatApiError("Metadatos de reporte no reconocidos.")
+            nombre = r.get("nomArchivoReporte")
+            tipo = r.get("codTipoArchivoReporte", r.get("codTipoAchivoReporte"))
+            if (not isinstance(nombre, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", nombre)
+                    or nombre.startswith(".") or nombre in nombres
+                    or (tipo is not None and not re.fullmatch(r"[0-9]{1,3}", str(tipo)))):
+                raise SunatApiError("Nombre o tipo de reporte de SUNAT no reconocido.")
+            nombres.add(nombre)
+            resultado.append({"nombre": nombre, "tipo": "null" if tipo is None else str(tipo)})
+        return resultado
+
+    def descargar_reporte(self, empresa_id, libro, periodo, operacion_id, indice):
+        op = self._operacion(empresa_id, libro, periodo, operacion_id)
+        if not op.ticket_operacion:
+            raise ConflictError("La operación todavía no tiene ticket de envío.")
+        record, token = self._ticket_operacion(op)
+        if record is None or str(record.get("codEstadoProceso") or "").zfill(2) != "06":
+            raise ConflictError("El ticket de esta operación aún no terminó.")
+        reportes = self._reportes(record)
+        if not 0 <= indice < len(reportes):
+            raise ValueError("Reporte no disponible.")
+        reporte = reportes[indice]
+        from backend.app.services.sire_conciliacion_service import MAX_ARCHIVO
+        contenido = self._request_binary(empresa_id, f"{MASIVO}/archivoreporte", token, {
+            "nomArchivoReporte": reporte["nombre"], "codTipoArchivoReporte": reporte["tipo"],
+            "codLibro": LIBROS[libro], "perTributario": periodo,
+            "codProceso": proceso(libro, op.accion), "numTicket": op.ticket_operacion}, MAX_ARCHIVO)
+        return dict(reporte, archivo_b64=b64encode(contenido).decode("ascii"))

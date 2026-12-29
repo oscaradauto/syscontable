@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     # Desactivado por defecto. Solo para ejecución local deliberada.
     SIRE_ENVIO_HABILITADO: bool = False
+    SIRE_CARGA_HABILITADA: bool = False
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

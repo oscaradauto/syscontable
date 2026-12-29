@@ -1,7 +1,8 @@
 """Adaptador de transporte TUS para validación aislada contra el contrato SUNAT.
 
-No se expone una ruta de carga real hasta validar los anexos tributarios. Esta
-clase no genera ni valida el contenido fiscal, ni efectúa reintentos de escritura.
+El servicio de operaciones solo permite invocarlo con revisión y manifiesto
+vigentes, confirmación explícita y ambas banderas de envío habilitadas.
+El adaptador no valida el contenido fiscal ni efectúa reintentos de escritura.
 """
 from base64 import b64encode
 from io import BytesIO

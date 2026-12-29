@@ -200,6 +200,7 @@ def _local(comprobante):
         "moneda": comprobante.codigo_moneda, "total": str(comprobante.importe_total),
         "base": str(comprobante.base_gravada), "igv": str(comprobante.igv),
         "estado": comprobante.estado, "periodo_tributario": comprobante.periodo_tributario,
+        "datos_sire": getattr(comprobante, "datos_sire", None),
         "fecha_vencimiento": comprobante.fecha_vencimiento.isoformat() if comprobante.fecha_vencimiento else None,
         "tipo_cambio": str(comprobante.tipo_cambio) if comprobante.tipo_cambio is not None else None,
         "base_exonerada": str(comprobante.base_exonerada), "base_inafecta": str(comprobante.base_inafecta),

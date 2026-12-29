@@ -1,6 +1,6 @@
 """Bitácora persistente de preparación y ejecución de operaciones SIRE."""
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.app.models.base import Base
 
@@ -24,6 +24,9 @@ class SireOperacion(Base):
     ticket_operacion: Mapped[str | None] = mapped_column(String(20), nullable=True)
     huella: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cantidad: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    correlativo: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default='1')
+    archivo: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    errores_archivo: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     codigo_sunat: Mapped[str | None] = mapped_column(String(10), nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     fecha_revision: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

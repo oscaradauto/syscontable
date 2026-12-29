@@ -148,7 +148,7 @@ def verificar_preparacion(comparacion, decision, recuperado=False):
     pendientes.append("Confirmar la propuesta completa, sin filtros, y que el período sigue sin presentar.")
     if decision != "ACEPTAR":
         pendientes.append("Verificar la asignación explícita de cada candidato y completar los campos faltantes del anexo de carga aplicable.")
-        pendientes.append("El transporte TUS cuenta con un adaptador aislado, pero requiere anexos completos y pruebas reales antes de habilitarlo.")
+        pendientes.append("Preparar el ZIP desde Operaciones MySQL y verificar el perfil tributario. Validar externamente el archivo antes de habilitar TUS.")
     pendientes.append("Validar la operación oficial y su resultado en SUNAT antes de habilitar envíos.")
     return pendientes
 

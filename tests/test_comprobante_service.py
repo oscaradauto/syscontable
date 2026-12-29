@@ -80,6 +80,20 @@ class ComprobanteServiceTests(unittest.TestCase):
         self.repository.update.assert_called_once()
         self.db.commit.assert_called_once()
 
+    def test_edicion_contable_invalida_el_perfil_sire(self):
+        comprobante = Comprobante(
+            empresa_id=1, **self.datos_validos().model_dump(), estado="REGISTRADO"
+        )
+        self.repository.get_by_id.return_value = comprobante
+        perfil = {"forma_emision": "ELECTRONICO", "confirmado": True}
+        self.service.update(1, 5, {"datos_sire": perfil})
+        self.assertTrue(comprobante.datos_sire["confirmado"])
+        self.service.update(1, 5, {"razon_social_contraparte": "CORREGIDO"})
+        self.assertIsNone(comprobante.datos_sire)
+        self.service.update(1, 5, {"datos_sire": perfil})
+        self.service.update(1, 5, {"razon_social_contraparte": "CORREGIDO"})
+        self.assertTrue(comprobante.datos_sire["confirmado"])
+
     def test_no_permite_modificar_comprobante_conciliado(self):
         comprobante = Comprobante(
             empresa_id=1,

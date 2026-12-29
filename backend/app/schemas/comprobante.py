@@ -1,10 +1,20 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 TIPOS_NOTA = {"07", "08", "87", "88"}
+
+
+class DatosSire(BaseModel):
+    """Perfil explícito, solo para el subconjunto ordinario de los anexos SIRE."""
+    model_config = ConfigDict(extra="forbid")
+    forma_emision: Literal["FISICO", "ELECTRONICO"]
+    confirmado: Literal[True]
+    destino_rce: Literal["DG", "DGNG", "DNG"] | None = None
+    clasificacion_rce: Literal["NO_APLICA", "1", "2", "3", "4", "5"] | None = None
 
 
 class ComprobanteBase(BaseModel):
@@ -22,6 +32,7 @@ class ComprobanteBase(BaseModel):
     numero_documento_contraparte: str = Field(min_length=1, max_length=15)
     razon_social_contraparte: str = Field(min_length=1, max_length=200)
     periodo_tributario: str | None = Field(default=None, pattern=r"^[1-9][0-9]{3}(0[1-9]|1[0-2])$")
+    datos_sire: DatosSire | None = None
     fecha_emision: date
     fecha_vencimiento: date | None = None
     codigo_moneda: str = Field(default="PEN", min_length=3, max_length=3)
@@ -91,6 +102,12 @@ class ComprobanteBase(BaseModel):
     def validar_reglas_comprobante(self):
         if self.periodo_tributario is not None and self.periodo_tributario < self.fecha_emision.strftime("%Y%m"):
             raise ValueError("El período tributario no puede ser anterior a la emisión.")
+        if self.datos_sire:
+            perfil = self.datos_sire
+            if self.tipo_operacion == "COMPRA" and (perfil.destino_rce is None or perfil.clasificacion_rce is None):
+                raise ValueError("Indica el destino y la clasificación de la compra para SIRE.")
+            if self.tipo_operacion == "VENTA" and (perfil.destino_rce is not None or perfil.clasificacion_rce is not None):
+                raise ValueError("El perfil de venta no admite datos de compras.")
         referencias = (
             self.tipo_comprobante_modificado,
             self.serie_modificada,

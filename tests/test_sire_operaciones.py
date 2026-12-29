@@ -12,6 +12,7 @@ from backend.app.services.sire_operacion_service import (
     SireOperacionService, periodo_no_presentado, utc,
 )
 from backend.app.services.comprobante_service import ConflictError
+from tests.test_sire_archivo import doc, comp, RUC as RUC_PRUEBA
 
 RUC = "20123456789"
 PER = "202611"
@@ -146,8 +147,86 @@ class OperacionesTests(unittest.TestCase):
     def test_sin_movimiento_o_carga_no_habilitada(self):
         self.service.solicitar.return_value = {"listo": True}
         self.assertEqual(self.service.preparar(7, "rvie", PER, "ACEPTAR")["estado"], "SIN_MOVIMIENTO_NO_HABILITADO")
+        self.assertEqual(self.service.preparar(7, "rvie", PER, "REEMPLAZAR")["estado"],
+                         "SIN_MOVIMIENTO_NO_HABILITADO")
         with self.assertRaises(ValueError):
-            self.service.preparar(7, "rvie", PER, "REEMPLAZAR")
+            self.service.preparar(7, "rvie", PER, "INVALIDA")
+
+    def archivo_listo(self, libro="rvie", accion="COMPLEMENTAR"):
+        self.service._obtener_empresa_activa = Mock(side_effect=lambda i: SimpleNamespace(
+            id=i, ruc=RUC_PRUEBA, activo=True, razon_social="EMPRESA PRUEBA"))
+        self.comp = comp(doc(libro))
+        self.service.consultar.return_value = {"listo": True, "comparacion": self.comp}
+        op = self.service.preparar(7, libro, PER, accion)
+        return self.service.revisar(7, libro, PER, op["id"])
+
+    @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
+    def test_archivo_guardado_y_doble_bandera_de_envio(self, carga):
+        import base64
+        from hashlib import sha256
+        op = self.archivo_listo()
+        self.assertEqual(op["estado"], "LISTO")
+        self.assertEqual(op["archivo"]["cantidad"], 1)
+        self.assertFalse(op["envio_habilitado"])
+        result = self.service.descargar_archivo(7, "rvie", PER, op["id"])
+        self.assertEqual(sha256(base64.b64decode(result["archivo_b64"])).hexdigest(), op["archivo"]["sha256"])
+        settings.SIRE_ENVIO_HABILITADO = True
+        with patch.object(settings, "SIRE_CARGA_HABILITADA", False), self.assertRaises(ConflictError):
+            self.service.ejecutar(7, "rvie", PER, op["id"], op["confirmacion"], op["huella"],
+                                  op["archivo"]["sha256"])
+        carga.assert_not_called()
+
+    @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
+    def test_reemplazo_tus_simulado_y_reporte_del_ticket(self, carga):
+        op = self.archivo_listo("rce", "REEMPLAZAR")
+        self.assertEqual(op["archivo"]["omitidos_sunat"], 1)
+        self.assertIn("LIBRO COMPLETO PVSIRE VALIDADO", op["confirmacion"])
+        settings.SIRE_ENVIO_HABILITADO = True
+        carga.return_value = ENVIO
+        with patch.object(settings, "SIRE_CARGA_HABILITADA", True):
+            with self.assertRaises(ValueError):
+                self.service.ejecutar(7, "rce", PER, op["id"], op["confirmacion"], op["huella"], "0"*64)
+            sent = self.service.ejecutar(7, "rce", PER, op["id"], op["confirmacion"], op["huella"],
+                                          op["archivo"]["sha256"])
+            self.assertEqual(sent["ticket_operacion"], ENVIO)
+            with self.assertRaises(ConflictError):
+                self.service.preparar(7, "rce", PER, "ACEPTAR")
+        carga.assert_called_once()
+        self.service._request_json = Mock(return_value={"registros": [{
+            "numTicket":ENVIO, "perTributario": PER, "codProceso":"61", "codEstadoProceso":"06",
+            "archivoReporte":[{"nomArchivoReporte":"errores.zip","codTipoArchivoReporte":"1"}]}]})
+        self.assertEqual(self.service.seguimiento(7, "rce", PER, op["id"])["reportes"][0]["nombre"], "errores.zip")
+        self.service._request_binary = Mock(return_value=b"reporte")
+        self.assertEqual(self.service.descargar_reporte(7, "rce", PER, op["id"], 0)["nombre"], "errores.zip")
+        self.service._request_binary.assert_called_once()
+        with self.assertRaises(ValueError):
+            self.service.descargar_reporte(7, "rce", PER, op["id"], 1)
+
+    @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
+    def test_sin_zip_si_cambio_el_documento_o_perfil(self, carga):
+        op = self.archivo_listo()
+        self.comp["filas"][0]["local"][0]["datos_sire"] = None
+        with self.assertRaises(ConflictError):
+            self.service.descargar_archivo(7, "rvie", PER, op["id"])
+        observed = self.service.revisar(7, "rvie", PER, op["id"])
+        self.assertEqual(observed["estado"], "ARCHIVO_OBSERVADO")
+        self.assertIsNone(observed["archivo"])
+        self.assertIn("perfil", observed["errores_archivo"][0].lower().replace("datos sire", "perfil"))
+        carga.assert_not_called()
+
+    @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
+    def test_tus_incierto_bloquea_otra_accion(self, carga):
+        from backend.app.services.sunat_api_service import SunatApiError
+        op = self.archivo_listo()
+        settings.SIRE_ENVIO_HABILITADO = True
+        carga.side_effect = SunatApiError("No se confirmó")
+        with patch.object(settings, "SIRE_CARGA_HABILITADA", True):
+            result = self.service.ejecutar(7, "rvie", PER, op["id"], op["confirmacion"],
+                                            op["huella"], op["archivo"]["sha256"])
+            self.assertEqual(result["estado"], "RESULTADO_INCIERTO")
+            with self.assertRaises(ConflictError):
+                self.service.preparar(7, "rvie", PER, "REEMPLAZAR")
+        carga.assert_called_once()
 
     def test_periodo_exacto_y_no_duplicados(self):
         self.assertTrue(periodo_no_presentado(periodos(), PER))

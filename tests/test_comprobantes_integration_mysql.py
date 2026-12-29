@@ -152,6 +152,21 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
         inexistente = self.client.get(detalle_url)
         self.assertEqual(inexistente.status_code, 404, inexistente.text)
 
+    def test_persiste_e_invalida_perfil_sire(self):
+        creado = self._crear(self._payload(serie="FSIR", numero="910001"))
+        url = f"{self._url()}/{creado['id']}"
+        perfil = {"forma_emision": "ELECTRONICO", "confirmado": True}
+        respuesta = self.client.patch(url, json={"datos_sire": perfil})
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        detalle = self.client.get(url)
+        self.assertEqual(detalle.status_code, 200, detalle.text)
+        self.assertEqual(detalle.json()["datos_sire"]["forma_emision"], "ELECTRONICO")
+        self.assertTrue(detalle.json()["datos_sire"]["confirmado"])
+        respuesta = self.client.patch(url, json={"razon_social_contraparte": "CLIENTE CORREGIDO"})
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        self.assertIsNone(self.client.get(url).json()["datos_sire"])
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
     def test_registra_comprobante_de_compra(self):
         payload = self._payload(
             serie="E001",

@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     Numeric,
     String,
     UniqueConstraint,
@@ -113,6 +114,7 @@ class Comprobante(Base):
 
     # NULL = pendiente de asignación explícita (no inferir del mes de emisión).
     periodo_tributario: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    datos_sire: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     fecha_emision: Mapped[date] = mapped_column(Date, nullable=False)
     fecha_vencimiento: Mapped[date | None] = mapped_column(
         Date, nullable=True
