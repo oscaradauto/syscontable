@@ -17,6 +17,14 @@ class ComprobantesRoutesTests(unittest.TestCase):
         self.assertIn("patch", rutas[ruta_detalle])
         self.assertIn("delete", rutas[ruta_detalle])
 
+    def test_expone_rutas_de_importacion_y_previsualizacion(self):
+        rutas = app.openapi()["paths"]
+        base = "/api/v1/empresas/{empresa_id}/comprobantes/importacion"
+        self.assertIn(f"{base}/previsualizar", rutas)
+        self.assertIn("post", rutas[f"{base}/previsualizar"])
+        self.assertIn(f"{base}/confirmar", rutas)
+        self.assertIn("post", rutas[f"{base}/confirmar"])
+
 
 if __name__ == "__main__":
     unittest.main()
