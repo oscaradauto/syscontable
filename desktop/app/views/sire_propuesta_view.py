@@ -9,13 +9,13 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, QStandar
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QPlainTextEdit, QTableWidget,
+    QLabel, QLineEdit, QInputDialog, QMessageBox, QPushButton, QPlainTextEdit, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.services.sire_revision_local import (
-    anotar_historial, guardar_borrador, leer_borrador, leer_historial, ruta_historial, verificar_preparacion,
+    anotar_historial, guardar_borrador, leer_borrador, leer_historial, ruta_historial, verificar_preparacion, exportar_revision_csv,
 )
 
 
@@ -129,6 +129,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self._task = None
         self._comparison = None
         self._recuperado = False
+        self._op = None
         self._source = ""
         self._filtered = []
         self._page = 0
@@ -141,7 +142,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         title = QLabel(f"Propuesta {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Consulta y revisión local; no modifica SUNAT.")
+        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Revisión sin envío; la aceptación requiere confirmación explícita.")
         status.setWordWrap(True)
         status.setTextFormat(Qt.TextFormat.PlainText)
         status.setObjectName("muted")
@@ -172,6 +173,21 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.history_button = QPushButton("Historial local")
         self.history_button.clicked.connect(self._mostrar_historial)
         acciones.addWidget(self.history_button)
+        acciones.addStretch()
+        layout.addLayout(acciones)
+        acciones = QHBoxLayout()
+        self.operations_button = QPushButton("Operaciones MySQL")
+        self.operations_button.clicked.connect(self._listar_operaciones)
+        acciones.addWidget(self.operations_button)
+        self.prepare_button = QPushButton("Preparar aceptación")
+        self.prepare_button.clicked.connect(self._preparar_aceptacion)
+        acciones.addWidget(self.prepare_button)
+        self.review_button = QPushButton("Revisar / seguir operación")
+        self.review_button.clicked.connect(self._revisar_operacion)
+        acciones.addWidget(self.review_button)
+        self.send_button = QPushButton("Confirmar aceptación SUNAT")
+        self.send_button.clicked.connect(self._ejecutar_operacion)
+        acciones.addWidget(self.send_button)
         acciones.addStretch()
         layout.addLayout(acciones)
         self.message = QLabel("Solicita la propuesta sin filtros o recupera un ticket existente. También puedes abrir el archivo original de SUNAT.")
@@ -243,6 +259,9 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.preflight_button = QPushButton("Requisitos de envío")
         self.preflight_button.clicked.connect(self._preflight)
         decision_row.addWidget(self.preflight_button)
+        self.export_button = QPushButton("Exportar candidatos CSV")
+        self.export_button.clicked.connect(self._exportar_candidatos)
+        pages.insertWidget(1, self.export_button)
         self.close_button = QPushButton("Cerrar")
         self.close_button.clicked.connect(self.reject)
         decision_row.addWidget(self.close_button)
@@ -254,6 +273,145 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self._buttons()
+
+    def _preparar_aceptacion(self):
+        confirm = QMessageBox.question(self, "Preparar aceptación",
+            "Se solicitará una nueva propuesta completa y se registrará la revisión en MySQL. "
+            "No se realizará ningún envío tributario. ¿Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self.ticket.clear()
+        self._start(self.api.preparar_operacion_sire, (self.empresa_id, self.libro, self.periodo, "ACEPTAR"),
+                    self._resultado_operacion, "Solicitando una revisión nueva y registrando la operación en MySQL...")
+
+    def _resultado_operacion(self, result):
+        self._finish()
+        if (not isinstance(result, dict) or result.get("empresa_id") != self.empresa_id
+                or result.get("libro") != self.libro or result.get("periodo") != self.periodo or not result.get("id")):
+            self.message.setText("Respuesta de operación no reconocida o ajena a este período.")
+            return
+        if result.get("ticket_revision"):
+            self.ticket.setText(result["ticket_revision"])
+        self._op = {k: v for k, v in result.items() if k != "comparacion"}
+        if result.get("comparacion"):
+            self._show_comparison(result["comparacion"], "Revisión nueva de operación SIRE")
+            self.decision.setCurrentIndex(self.decision.findData("ACEPTAR"))
+        estado = result.get("estado", "")
+        textos = {
+            "REVISION_PENDIENTE": "Revisión preparada. Pulsa Revisar / seguir operación hasta recuperar la propuesta.",
+            "LISTO": "Revisa toda la comparación, incluidos los Solo Syscontable y las diferencias. La revisión vence a los 15 minutos de su creación.",
+            "TICKET_RECIBIDO": "SUNAT entregó ticket de operación. Consulta su seguimiento; no implica presentación del libro.",
+            "TERMINADO_VERIFICAR": "El ticket terminó. Verifica el resultado y el preliminar en SUNAT; no implica presentación.",
+            "RESULTADO_INCIERTO": "Resultado incierto. No repitas el envío; verifica directamente en SUNAT.",
+            "ENVIANDO": "Envío reservado. Si no hay ticket, verifica directamente en SUNAT antes de cualquier nueva decisión.",
+        }
+        mensaje = textos.get(estado, estado)
+        if estado == "LISTO" and not result.get("envio_habilitado"):
+            mensaje += " Envíos desactivados en la configuración del backend."
+        if result.get("ticket_operacion"):
+            mensaje += f" Ticket de operación: {result['ticket_operacion']}."
+        self.message.setText(mensaje)
+        self._buttons()
+
+    def _revisar_operacion(self):
+        if not self._op:
+            return
+        op = self._op
+        fn = self.api.seguimiento_operacion_sire if op.get("ticket_operacion") else self.api.revisar_operacion_sire
+        self._start(fn, (self.empresa_id, self.libro, self.periodo, op["id"]),
+                    self._resultado_operacion, "Consultando operación registrada...")
+
+    def _ejecutar_operacion(self):
+        op = self._op
+        if not op or op.get("estado") != "LISTO" or not op.get("envio_habilitado") or not self._comparison:
+            return
+        frase = op["confirmacion"]
+        confirm, ok = QInputDialog.getText(self, "Confirmación de operación SUNAT",
+            f"Se aceptará la propuesta COMPLETA vigente de {op['ruc']} (incluidos documentos no registrados en MySQL) "
+            f"para {self.libro.upper()} {self.periodo}. Esto inicia el preliminar, no presenta el libro. "
+            "Verifica que no existan operaciones con no domiciliados pendientes. "
+            f"Escribe exactamente: {frase}")
+        if not ok or confirm != frase:
+            return
+        self._start(self.api.ejecutar_operacion_sire,
+                    (self.empresa_id, self.libro, self.periodo, op["id"], confirm, op["huella"]),
+                    self._resultado_operacion, "Enviando aceptación. No cierres ni repitas la operación...")
+
+    def _listar_operaciones(self):
+        self._start(self.api.listar_operaciones_sire, (self.empresa_id, self.libro, self.periodo),
+                    self._elegir_operacion, "Consultando historial persistente de MySQL...")
+
+    def _elegir_operacion(self, rows):
+        self._finish()
+        if not isinstance(rows, list) or not rows:
+            self.message.setText("Sin operaciones registradas en MySQL para este período.")
+            return
+        popup = QDialog(self)
+        popup.setWindowTitle("Operaciones SIRE registradas en MySQL")
+        popup.resize(1080, 460)
+        layout = QVBoxLayout(popup)
+        aviso = QLabel("Selecciona una operación para recuperar su revisión o consultar su ticket. "
+                       "La bitácora no es una constancia tributaria.")
+        aviso.setWordWrap(True)
+        layout.addWidget(aviso)
+        table = QTableWidget(len(rows), 5)
+        table.setHorizontalHeaderLabels(["Fecha UTC", "Acción", "Estado", "Ticket revisión", "Ticket operación"])
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        for i, row in enumerate(rows):
+            for j, k in enumerate(("fecha_creacion", "accion", "estado", "ticket_revision", "ticket_operacion")):
+                table.setItem(i, j, QTableWidgetItem(str(row.get(k) or "—")))
+        table.selectRow(0)
+        layout.addWidget(table)
+        buttons = QHBoxLayout()
+        recuperar = QPushButton("Recuperar / consultar")
+        eventos = QPushButton("Ver eventos")
+        cerrar = QPushButton("Cerrar")
+        buttons.addWidget(recuperar)
+        buttons.addWidget(eventos)
+        buttons.addStretch()
+        buttons.addWidget(cerrar)
+        layout.addLayout(buttons)
+        recuperar.clicked.connect(popup.accept)
+        eventos.clicked.connect(lambda: popup.done(2))
+        cerrar.clicked.connect(popup.reject)
+        result = popup.exec()
+        idx = table.currentRow()
+        if result not in (1, 2) or idx < 0:
+            self.message.setText("Selecciona una operación para continuar.")
+            return
+        op = rows[idx]
+        if result == 2:
+            self._start(self.api.eventos_operacion_sire, (self.empresa_id, self.libro, self.periodo, op["id"]),
+                        self._mostrar_eventos, "Consultando eventos de auditoría...")
+        else:
+            self._op = op
+            self._revisar_operacion()
+
+    def _mostrar_eventos(self, events):
+        self._finish()
+        popup = QDialog(self)
+        popup.setWindowTitle("Auditoría de la operación")
+        popup.resize(700, 400)
+        layout = QVBoxLayout(popup)
+        table = QTableWidget(len(events), 3)
+        table.setHorizontalHeaderLabels(["Fecha UTC", "Estado", "Código SUNAT"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        for i, event in enumerate(events):
+            for j, field in enumerate(("fecha_utc", "estado", "codigo_sunat")):
+                table.setItem(i, j, QTableWidgetItem(str(event.get(field) or "—")))
+        layout.addWidget(table)
+        close = QPushButton("Cerrar")
+        close.clicked.connect(popup.accept)
+        layout.addWidget(close)
+        popup.exec()
+        self.message.setText("Eventos de auditoría consultados.")
 
     def _ticket_edited(self, *_):
         if self._comparison is not None:
@@ -279,10 +437,17 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.file_button.setEnabled(not self._busy)
         self.resume_button.setEnabled(not self._busy)
         self.history_button.setEnabled(not self._busy)
+        self.operations_button.setEnabled(not self._busy)
+        self.prepare_button.setEnabled(not self._busy)
+        self.review_button.setEnabled(not self._busy and bool(self._op))
+        self.send_button.setEnabled(ready and bool(self._op) and self._op.get("estado") == "LISTO"
+                                    and self._op.get("envio_habilitado") is True and not self._recuperado
+                                    and self.decision.currentData() == "ACEPTAR")
         self.filter.setEnabled(ready)
         self.decision.setEnabled(ready)
         self.save_button.setEnabled(ready and bool(self.decision.currentData()))
         self.preflight_button.setEnabled(ready and bool(self.decision.currentData()))
+        self.export_button.setEnabled(ready and self.decision.currentData() in ("COMPLEMENTAR", "REEMPLAZAR") and not self._recuperado)
         self.detail_button.setEnabled(ready and self.table.currentRow() >= 0 and self.table.rowCount() > 0)
         self.close_button.setEnabled(not self._busy)
         self.previous.setEnabled(ready and self._page > 0)
@@ -291,6 +456,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
     def _clear(self):
         self._comparison = None
         self._recuperado = False
+        self._op = None
         self._source = ""
         self._filtered = []
         self._page = 0
@@ -489,10 +655,28 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
             panel.addWidget(editor)
             cols.addLayout(panel, 1)
         layout.addLayout(cols, 1)
+        locales = fila["local"]
+        if (len(locales) == 1 and not self._recuperado and locales[0].get("estado") in ("REGISTRADO", "OBSERVADO")
+                and locales[0].get("id") is not None):
+            asignar = QPushButton(f"Asignar período tributario {self.periodo} al comprobante local")
+            asignar.clicked.connect(lambda: popup.done(2))
+            layout.addWidget(asignar)
         close = QPushButton("Cerrar")
         close.clicked.connect(popup.accept)
         layout.addWidget(close)
-        popup.exec()
+        if popup.exec() == 2:
+            seleccionado = locales[0]
+            if QMessageBox.question(self, "Asignar período tributario",
+                    f"¿Asignar {self.periodo} al comprobante local {seleccionado['serie']}-{seleccionado['numero']}? "
+                    "Se modificará MySQL, no SUNAT. Vuelve a comparar después.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                self._start(self.api.asignar_periodo_comprobante, (self.empresa_id, seleccionado["id"], self.periodo),
+                            self._periodo_asignado, "Guardando período tributario en MySQL...")
+
+    def _periodo_asignado(self, result):
+        self._finish()
+        self.message.setText("Período tributario actualizado. Vuelve a consultar la propuesta para actualizar la comparación.")
 
     def _decision_changed(self, *_):
         decision = self.decision.currentData()
@@ -506,15 +690,32 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
             self.decision_message.setText("Sin envío ni cambios en MySQL o SUNAT.")
         self._buttons()
 
+    def _exportar_candidatos(self):
+        decision = self.decision.currentData()
+        if not self._comparison or self._recuperado or decision not in ("COMPLEMENTAR", "REEMPLAZAR"):
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar candidatos para revisión (no es carga SUNAT)",
+            f"SIRE_{self.libro.upper()}_{self.periodo}_{decision}_REVISION.csv", "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            cantidad = exportar_revision_csv(path, self._comparison, decision)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Exportación", str(exc))
+            return
+        self.message.setText(f"{cantidad} candidatos exportados para completar y revisar campos del anexo. "
+                             "No es un archivo de carga SUNAT.")
+        self._anotar("Exportar candidatos", "CSV de revisión, sin envío", decision=decision)
+
     def _preflight(self):
         if not self._comparison or not self.decision.currentData():
             return
         decision = self.decision.currentData()
         pendientes = verificar_preparacion(self._comparison, decision, self._recuperado)
         mensaje = "\n".join(f"• {p}" for p in pendientes)
-        QMessageBox.information(self, "Preparación de envío · bloqueado",
+        QMessageBox.information(self, "Requisitos de operación SIRE",
             f"{self.libro.upper()} / {self.periodo} · {decision}\n\n"
-            f"{mensaje}\n\nEsta versión solo permite guardar borradores. No se ha enviado nada.")
+            f"{mensaje}\n\nLa aceptación exige una nueva revisión y confirmación en Operaciones MySQL; las cargas de archivos aún están bloqueadas. No se ha enviado nada.")
         self._anotar("Requisitos de envío", "Envío bloqueado", decision=decision)
 
     def _save(self):

@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     API_HOST: str = "127.0.0.1"
     API_PORT: int = 8000
 
+    # Desactivado por defecto. Solo para ejecución local deliberada.
+    SIRE_ENVIO_HABILITADO: bool = False
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",

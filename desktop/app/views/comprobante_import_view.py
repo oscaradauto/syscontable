@@ -22,7 +22,7 @@ COLUMNAS_PLANTILLA = (
     "codigo_moneda", "tipo_cambio", "base_gravada", "base_exonerada",
     "base_inafecta", "igv", "isc", "otros_tributos", "otros_cargos",
     "importe_total", "tipo_comprobante_modificado", "serie_modificada",
-    "numero_modificado", "fecha_emision_modificada",
+    "numero_modificado", "fecha_emision_modificada", "periodo_tributario",
 )
 ESTADOS = {
     "VALIDO": ("Válido", "#38c995"),
@@ -182,10 +182,10 @@ class ComprobanteImportView(QWidget):
         filters.addWidget(self.clear_button)
         layout.addLayout(filters)
 
-        self.table = QTableWidget(0, 12)
+        self.table = QTableWidget(0, 13)
         self.table.setHorizontalHeaderLabels([
             "Importar", "Fila", "Estado", "Operación", "Serie / número", "Moneda",
-            "Total", "Observaciones", "Tipo", "Emisión", "Documento", "Contraparte",
+            "Total", "Observaciones", "Tipo", "Emisión", "Documento", "Contraparte", "Período tributario",
         ])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -195,7 +195,7 @@ class ComprobanteImportView(QWidget):
         self.table.setMinimumHeight(100)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for index, width in enumerate((78, 52, 147, 85, 132, 65, 98, 290, 55, 98, 120, 185)):
+        for index, width in enumerate((78, 52, 147, 85, 132, 65, 98, 290, 55, 98, 120, 185, 130)):
             self.table.setColumnWidth(index, width)
         self.table.itemChanged.connect(self._item_changed)
         self.table.cellDoubleClicked.connect(self._show_detail)
@@ -446,7 +446,7 @@ class ComprobanteImportView(QWidget):
                 values = (
                     number, label, data.get("tipo_operacion"), document, data.get("codigo_moneda"),
                     data.get("importe_total"), errors, data.get("tipo_comprobante"), data.get("fecha_emision"),
-                    data.get("numero_documento_contraparte"), data.get("razon_social_contraparte"),
+                    data.get("numero_documento_contraparte"), data.get("razon_social_contraparte"), data.get("periodo_tributario") or "Sin asignar",
                 )
                 for col, value in enumerate(values, start=1):
                     display = "" if value is None else str(value)

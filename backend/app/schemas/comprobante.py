@@ -21,6 +21,7 @@ class ComprobanteBase(BaseModel):
     tipo_documento_contraparte: str | None = Field(default=None, min_length=1, max_length=2)
     numero_documento_contraparte: str = Field(min_length=1, max_length=15)
     razon_social_contraparte: str = Field(min_length=1, max_length=200)
+    periodo_tributario: str | None = Field(default=None, pattern=r"^[1-9][0-9]{3}(0[1-9]|1[0-2])$")
     fecha_emision: date
     fecha_vencimiento: date | None = None
     codigo_moneda: str = Field(default="PEN", min_length=3, max_length=3)
@@ -88,6 +89,8 @@ class ComprobanteBase(BaseModel):
 
     @model_validator(mode="after")
     def validar_reglas_comprobante(self):
+        if self.periodo_tributario is not None and self.periodo_tributario < self.fecha_emision.strftime("%Y%m"):
+            raise ValueError("El período tributario no puede ser anterior a la emisión.")
         referencias = (
             self.tipo_comprobante_modificado,
             self.serie_modificada,

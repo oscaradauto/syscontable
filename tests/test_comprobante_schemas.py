@@ -23,6 +23,14 @@ class ComprobanteSchemaTests(unittest.TestCase):
             "importe_total": Decimal("118.00"),
         }
 
+    def test_periodo_tributario_opcional_y_valido(self):
+        datos = self.datos_validos()
+        self.assertIsNone(ComprobanteCreate.model_validate(datos).periodo_tributario)
+        self.assertEqual(ComprobanteCreate.model_validate(dict(datos, periodo_tributario="202701")).periodo_tributario, "202701")
+        for periodo in ("202611", "202613", "202600", "2026-12"):
+            with self.subTest(periodo=periodo), self.assertRaises(ValidationError):
+                ComprobanteCreate.model_validate(dict(datos, periodo_tributario=periodo))
+
     def test_normaliza_tipo_operacion_y_moneda(self):
         datos = self.datos_validos()
         datos["tipo_operacion"] = " venta "

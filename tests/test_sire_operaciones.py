@@ -1,0 +1,156 @@
+import unittest
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import requests
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from backend.app.models.sire_operacion import SireOperacion, SireEvento
+from backend.app.core.config import settings
+from backend.app.services.sire_operacion_service import (
+    SireOperacionService, periodo_no_presentado, utc,
+)
+from backend.app.services.comprobante_service import ConflictError
+
+RUC = "20123456789"
+PER = "202611"
+TICKET = "202603080000084"
+ENVIO = "202603080000099"
+
+
+def periodos(codigo="03", estado="No Presentado"):
+    return [{"numEjercicio": "2026", "lisPeriodos": [
+        {"perTributario": PER, "codEstado": codigo, "desEstado": estado}]}]
+
+
+class OperacionesTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite+pysqlite:///:memory:")
+        self.addCleanup(self.engine.dispose)
+        with self.engine.begin() as c:
+            c.execute(text("PRAGMA foreign_keys = ON"))
+            c.execute(text("CREATE TABLE empresas (id INTEGER PRIMARY KEY)"))
+            c.execute(text("INSERT INTO empresas VALUES (7), (8)"))
+        SireOperacion.__table__.create(self.engine)
+        SireEvento.__table__.create(self.engine)
+        self.db = Session(self.engine)
+        self.addCleanup(self.db.close)
+        self.service = SireOperacionService(self.db)
+        self.service._obtener_empresa_activa = Mock(side_effect=lambda i: SimpleNamespace(id=i, ruc=RUC, activo=True))
+        self.service.consultar_periodos_sire = Mock(return_value=periodos())
+        self.service.solicitar = Mock(return_value={"ticket": TICKET, "listo": False})
+        self.comp = {"total_sunat": 1, "total_local": 0, "filas": [{"estado": "SOLO_SUNAT"}]}
+        self.service.consultar = Mock(return_value={"listo": True, "comparacion": self.comp})
+        self.service.oauth = Mock()
+        self.service.oauth.obtener_token.return_value = SimpleNamespace(access_token="mock-token")
+        self.habilitar = patch.object(settings, "SIRE_ENVIO_HABILITADO", False)
+        self.habilitar.start()
+        self.addCleanup(self.habilitar.stop)
+
+    def preparar_listo(self, libro="rvie"):
+        op = self.service.preparar(7, libro, PER, "ACEPTAR")
+        self.assertEqual(op["estado"], "REVISION_PENDIENTE")
+        return self.service.revisar(7, libro, PER, op["id"])
+
+    def confirmar(self, op):
+        return self.service.ejecutar(7, op["libro"], PER, op["id"], op["confirmacion"], op["huella"])
+
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_preparar_revisar_y_bloqueo_por_defecto(self, post):
+        op = self.preparar_listo()
+        self.assertEqual(op["estado"], "LISTO")
+        self.assertFalse(op["envio_habilitado"])
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        post.assert_not_called()
+        events = self.service.eventos(7, "rvie", PER, op["id"])
+        self.assertEqual([e["estado"] for e in events], ["PREPARANDO", "REVISION_PENDIENTE", "LISTO"])
+        self.assertEqual(len(self.service.listar(7, "rvie", PER)), 1)
+        with self.assertRaises(LookupError):
+            self.service.eventos(8, "rvie", PER, op["id"])
+
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_acepta_rvie_una_vez_y_seguimiento(self, post):
+        settings.SIRE_ENVIO_HABILITADO = True
+        op = self.preparar_listo()
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"numTicket": ENVIO}
+        sent = self.confirmar(op)
+        self.assertEqual(sent["ticket_operacion"], ENVIO)
+        self.assertTrue(post.call_args.args[0].endswith(f"/rvie/propuesta/web/propuesta/{PER}/aceptapropuesta"))
+        self.assertEqual(sent["estado"], "TICKET_RECIBIDO")
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        with self.assertRaises(ConflictError):
+            self.service.preparar(7, "rvie", PER, "ACEPTAR")
+        post.assert_called_once()
+        self.service._request_json = Mock(return_value={"registros": [
+            {"numTicket": ENVIO, "perTributario": PER, "codProceso": "10", "codEstadoProceso": "06"}]})
+        self.assertEqual(self.service.seguimiento(7, "rvie", PER, op["id"])["estado"], "TICKET_RECIBIDO")
+        self.service._request_json.return_value["registros"][0]["codProceso"] = "2"
+        self.assertEqual(self.service.seguimiento(7, "rvie", PER, op["id"])["estado"], "TERMINADO_VERIFICAR")
+
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_rce_resultado_incierto_y_sin_reintentos(self, post):
+        settings.SIRE_ENVIO_HABILITADO = True
+        op = self.preparar_listo("rce")
+        post.side_effect = requests.Timeout()
+        result = self.confirmar(op)
+        self.assertEqual(result["estado"], "RESULTADO_INCIERTO")
+        self.assertTrue(post.call_args.args[0].endswith(f"/rce/propuesta/web/registroslibros/{PER}/aceptarpropuesta"))
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        with self.assertRaises(ConflictError):
+            self.service.preparar(7, "rce", PER, "ACEPTAR")
+        post.assert_called_once()
+
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_validacion_de_estado_huella_y_vencimiento(self, post):
+        settings.SIRE_ENVIO_HABILITADO = True
+        op = self.preparar_listo()
+        with self.assertRaises(ValueError):
+            self.service.ejecutar(7, "rvie", PER, op["id"], "ACEPTAR", op["huella"])
+        self.service.consultar_periodos_sire.return_value = periodos("01", "Presentado")
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        self.service.consultar_periodos_sire.return_value = periodos()
+        self.comp["total_local"] = 1
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        row = self.db.get(SireOperacion, op["id"])
+        row.fecha_creacion = utc() - timedelta(minutes=30)
+        self.db.commit()
+        with self.assertRaises(ConflictError):
+            self.confirmar(op)
+        post.assert_not_called()
+
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_dos_revisiones_compiten_por_un_solo_envio(self, post):
+        settings.SIRE_ENVIO_HABILITADO = True
+        first = self.preparar_listo()
+        second = self.preparar_listo()
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"numTicket": ENVIO}
+        self.confirmar(first)
+        with self.assertRaises(ConflictError):
+            self.confirmar(second)
+        post.assert_called_once()
+        # Incluso un estado reescrito por error no permite repetir una reserva.
+        self.db.get(SireOperacion, first["id"]).estado = "LISTO"
+        self.db.commit()
+        with self.assertRaises(ConflictError):
+            self.confirmar(first)
+        post.assert_called_once()
+
+    def test_sin_movimiento_o_carga_no_habilitada(self):
+        self.service.solicitar.return_value = {"listo": True}
+        self.assertEqual(self.service.preparar(7, "rvie", PER, "ACEPTAR")["estado"], "SIN_MOVIMIENTO_NO_HABILITADO")
+        with self.assertRaises(ValueError):
+            self.service.preparar(7, "rvie", PER, "REEMPLAZAR")
+
+    def test_periodo_exacto_y_no_duplicados(self):
+        self.assertTrue(periodo_no_presentado(periodos(), PER))
+        self.assertFalse(periodo_no_presentado(periodos() * 2, PER))
+        self.assertFalse(periodo_no_presentado(periodos("03", "Presentado"), PER))
+        self.assertFalse(periodo_no_presentado(periodos(), "202612"))

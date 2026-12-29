@@ -69,6 +69,7 @@ class Comprobante(Base):
             "tipo_operacion",
             "fecha_emision",
         ),
+        Index("ix_comprobantes_empresa_operacion_periodo", "empresa_id", "tipo_operacion", "periodo_tributario"),
         {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4",
          "mysql_collate": "utf8mb4_unicode_ci"},
     )
@@ -110,6 +111,8 @@ class Comprobante(Base):
         String(200), nullable=False
     )
 
+    # NULL = pendiente de asignación explícita (no inferir del mes de emisión).
+    periodo_tributario: Mapped[str | None] = mapped_column(String(6), nullable=True)
     fecha_emision: Mapped[date] = mapped_column(Date, nullable=False)
     fecha_vencimiento: Mapped[date | None] = mapped_column(
         Date, nullable=True

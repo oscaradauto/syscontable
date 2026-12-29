@@ -37,7 +37,7 @@ CAMPOS_TEXTO = {
     "tipo_operacion", "tipo_comprobante", "serie", "numero",
     "tipo_comprobante_modificado", "serie_modificada", "numero_modificado",
     "tipo_documento_contraparte", "numero_documento_contraparte",
-    "razon_social_contraparte", "codigo_moneda",
+    "razon_social_contraparte", "codigo_moneda", "periodo_tributario",
 }
 
 ALIAS_COLUMNAS = {
@@ -64,6 +64,8 @@ ALIAS_COLUMNAS = {
     "razon social contraparte": "razon_social_contraparte",
     "razon social": "razon_social_contraparte",
     "cliente proveedor": "razon_social_contraparte",
+    "periodo tributario": "periodo_tributario",
+    "periodo": "periodo_tributario",
     "fecha emision": "fecha_emision",
     "fecha de emision": "fecha_emision",
     "fecha vencimiento": "fecha_vencimiento",

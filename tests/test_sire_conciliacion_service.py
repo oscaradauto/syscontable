@@ -87,6 +87,18 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result["conteos"]["COINCIDE"], 1)
         self.assertEqual(result["conteos"]["SOLO_LOCAL"], 1)
 
+    def test_periodo_explicito_prevalece_y_conflicto_requiere_revision(self):
+        docs = leer_propuesta([txt("rce")], "rce", PERIODO, RUC)
+        result = comparar(docs, [
+            local(periodo_tributario="202612"),
+            local("2", id=2, fecha_emision="2026-10-10", periodo_tributario=PERIODO),
+            local("3", id=3, periodo_tributario="202612"),
+            local("4", id=4),
+        ], "rce", PERIODO)
+        self.assertEqual(result["conteos"]["REVISAR"], 1)
+        self.assertEqual(result["conteos"]["SOLO_LOCAL"], 2)
+        self.assertEqual(result["total_local"], 3)
+
     def test_duplicados_moneda_extranjera_y_rango_no_son_coincidencias(self):
         docs = leer_propuesta([txt()+txt()+txt(numero="2", moneda="USD")+
                                txt(numero="3", final="5")], "rvie", PERIODO, RUC)

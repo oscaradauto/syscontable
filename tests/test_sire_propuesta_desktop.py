@@ -62,6 +62,26 @@ class DesktopTests(unittest.TestCase):
             QTest.qWait(20)
         self.fail("Operación no terminó")
 
+    def test_preparacion_registrada_no_envia_si_deshabilitada(self):
+        from PySide6.QtWidgets import QMessageBox
+        op = dict(empresa_id=7, libro="rvie", periodo=PERIODO, ruc=RUC, id="op-1",
+                  estado="REVISION_PENDIENTE", ticket_revision=TICKET, envio_habilitado=False)
+        self.api.preparar_operacion_sire.return_value = op
+        self.api.revisar_operacion_sire.return_value = dict(op, estado="LISTO", comparacion=comparacion())
+        with patch("desktop.app.views.sire_propuesta_view.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            self.view.prepare_button.click()
+            self.esperar()
+        self.assertTrue(self.view.review_button.isEnabled())
+        self.view.review_button.click()
+        self.esperar()
+        self.assertEqual(self.view.table.rowCount(), 3)
+        self.assertFalse(self.view.send_button.isEnabled())
+        self.view.decision.setCurrentIndex(self.view.decision.findData("COMPLEMENTAR"))
+        self.assertTrue(self.view.export_button.isEnabled())
+        self.view.ticket.setText("123456")
+        self.assertFalse(self.view.review_button.isEnabled())
+        self.api.ejecutar_operacion_sire.assert_not_called()
+
     def test_ticket_comparacion_filtro_decision_sin_envio(self):
         self.assertFalse(self.view.save_button.isEnabled())
         self.view.request_button.click()

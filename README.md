@@ -170,11 +170,10 @@ Criterios y límites de esta etapa:
   moneda, base gravada, IGV e importe total. No implica una validación integral
   tributaria. Los rangos, importes incompletos, descuentos, monedas ajenas a PEN
   y claves ambiguas requieren revisión manual.
-- El modelo local carece de período tributario explícito: se incluyen los
-  comprobantes emitidos en el mes y los coincidentes por identidad de otros
-  meses. Los exclusivos locales son candidatos, no obligaciones determinadas;
-  verificar especialmente compras emitidas en períodos anteriores y archivos o
-  tickets que se hayan descargado con filtros.
+- El modelo admite período tributario explícito (AAAAmm). Los comprobantes
+  anteriores a la migración quedan sin asignar: se muestran por fecha de emisión
+  o coincidencia de identidad como candidatos, no como obligaciones determinadas.
+  Si una coincidencia corresponde a otro período asignado, requiere revisión.
 - La ausencia de registros solo se interpreta como propuesta vacía cuando el
   servicio oficial la indica expresamente con códigos documentados; no ante
   archivos inválidos ni otros errores HTTP.
@@ -184,8 +183,8 @@ Criterios y límites de esta etapa:
   validar formatos y estados de los archivos reales antes de habilitar
   aceptación, complemento o reemplazo efectivos en SUNAT.
 
-Reinicia el backend y el escritorio para cargar las nuevas rutas. No requiere
-migraciones.
+Reinicia el backend y el escritorio después de ejecutar la migración descrita
+en la siguiente sección.
 
 ## Importación de comprobantes (Excel y CSV)
 
@@ -275,11 +274,9 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   solicita el ticket, consulta hasta que esté terminado y guarda el ZIP.
   El endpoint y los parámetros están cubiertos por pruebas simuladas; todavía
   se requiere una prueba contra SUNAT para confirmar su comportamiento real.
-- Aceptar, complementar y reemplazar siguen siendo decisiones locales, no
-  operaciones tributarias. Para habilitar el envío real se debe confirmar el
-  flujo de cada libro, ampliar el modelo con período tributario y campos
-  de los anexos de carga y validar el transporte TUS para archivos de carga.
-  No se agregan endpoints de escritura ni se envía información a SUNAT.
+- Aceptar cuenta con un flujo controlado de preparación, confirmación y
+  seguimiento. Complementar y reemplazar continúan siendo decisiones locales
+  y exportación de candidatos hasta completar los anexos de carga.
 - Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
   `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
   un HTTP 404 de SUNAT se intenta `exportarpropuesta` (manual v29).
@@ -287,3 +284,42 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   HTTP 500 de SUNAT no significa que la propuesta esté vacía.
 - Los rechazos muestran el HTTP original y los códigos de SUNAT disponibles.
   No se devuelve el cuerpo bruto ni el token de autenticación.
+
+### Preparación y auditoría del SIRE
+
+1. Haz respaldo de MySQL y detén el backend. Ejecuta `python -m alembic upgrade head`
+   (nueva revisión `e1b7c492a830`). Añade período tributario nullable, índice,
+   tablas `sire_operaciones` y `sire_eventos`. No se imputan períodos históricos.
+2. Mantén `SIRE_ENVIO_HABILITADO=false` en el .env en las primeras pruebas.
+   Reinicia backend y escritorio. El envío también requiere API en loopback.
+3. En un período **No Presentado**, selecciona **Preparar aceptación** y luego
+   **Revisar / seguir operación** cuando SUNAT genere el ticket. Revisa diferencias,
+   documentos de ambos orígenes y asigna el período explícito desde el detalle de
+   comprobantes locales editables. El campo opcional está disponible en las
+   importaciones Excel/CSV. La API revalida la revisión y vence a los 15 minutos.
+4. **Operaciones MySQL** permite recuperar una operación y consultar sus eventos.
+   Los borradores anteriores siguen siendo independientes y no autorizan envíos.
+5. Solo tras validar los contratos con SUNAT y decidir conscientemente aceptar
+   la propuesta completa, habilita el envío en el backend local. Confirma la frase
+   exacta con RUC, libro y período (RCE exige declarar que no hay no domiciliados
+   pendientes). La aceptación inicia el preliminar, no presenta el libro. No se
+   genera el libro automáticamente. El operador debe revisar la propuesta completa
+   en SUNAT; la huella verifica la instantánea revisada y los datos locales, no
+   garantiza que la propuesta externa no haya cambiado después de exportarse.
+6. Una reserva única en MySQL impide otro intento de aceptación para el mismo
+   contexto. No reintentes si hay estado ENVIANDO o RESULTADO_INCIERTO: comprueba
+   directamente en SUNAT. El ticket terminado no es constancia de presentación.
+   No se implementa una anulación o desbloqueo automático de la reserva.
+7. Complementar/reemplazar: **Exportar candidatos CSV** genera un archivo de
+   revisión, no un TXT/ZIP oficial. Falta completar y validar los campos del
+   anexo aplicable (incluidas clasificaciones de crédito fiscal RCE y demás
+   datos específicos por libro); el adaptador TUS es interno, sin ruta ni
+   botón de carga habilitados. Sin movimiento y no domiciliados no se automatizan.
+
+Los eventos guardan contexto, estado, fechas UTC, ticket y huella mediante la
+operación asociada. No almacenan token ni credenciales; no son una constancia
+tributaria ni una auditoría de identidad de usuarios (la API local todavía no
+tiene autenticación de usuarios). No exponer la API local a otras máquinas.
+Los ensayos de aceptación, seguimiento y TUS utilizan SUNAT simulado, no libros
+reales. Documentación oficial: https://cpe.sunat.gob.pe/node/158 (RVIE v32,
+RCE v29).

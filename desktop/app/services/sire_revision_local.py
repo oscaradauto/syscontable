@@ -147,7 +147,64 @@ def verificar_preparacion(comparacion, decision, recuperado=False):
         pendientes.append(f"Revisar {counts['SOLO_SUNAT']} filas solo SUNAT y {counts['SOLO_LOCAL']} solo Syscontable.")
     pendientes.append("Confirmar la propuesta completa, sin filtros, y que el período sigue sin presentar.")
     if decision != "ACEPTAR":
-        pendientes.append("Asignar el período tributario explícito y completar los campos del anexo de carga aplicable.")
-        pendientes.append("Implementar y validar la carga de archivos mediante TUS y el procesamiento de tickets.")
+        pendientes.append("Verificar la asignación explícita de cada candidato y completar los campos faltantes del anexo de carga aplicable.")
+        pendientes.append("El transporte TUS cuenta con un adaptador aislado, pero requiere anexos completos y pruebas reales antes de habilitarlo.")
     pendientes.append("Validar la operación oficial y su resultado en SUNAT antes de habilitar envíos.")
     return pendientes
+
+
+def exportar_revision_csv(path, comparacion, decision):
+    """CSV editable de preparación; deliberadamente NO es un anexo SUNAT.
+
+    Incluye candidatos pendientes con su motivo. No presume que un documento
+    sea elegible para complemento ni que representen la totalidad del libro.
+    """
+    import csv
+    if decision not in ("COMPLEMENTAR", "REEMPLAZAR"):
+        raise ValueError("Selecciona complementar o reemplazar.")
+    campos = ("id", "tipo", "serie", "numero", "tipo_documento", "contraparte",
+              "razon_social", "fecha_emision", "fecha_vencimiento", "periodo_tributario",
+              "moneda", "tipo_cambio", "base", "base_exonerada", "base_inafecta", "igv",
+              "isc", "otros_tributos", "otros_cargos", "total", "tipo_comprobante_modificado",
+              "serie_modificada", "numero_modificado", "fecha_emision_modificada", "estado")
+    filas = []
+    for fila in comparacion["filas"]:
+        if decision == "COMPLEMENTAR" and fila["estado"] != "SOLO_LOCAL":
+            continue
+        for doc in fila["local"]:
+            motivo = "Revisar datos del anexo y elegibilidad"
+            if doc.get("periodo_tributario") != comparacion["periodo"]:
+                motivo = "Período pendiente o distinto; no habilitado para carga"
+            elif fila["estado"] == "REVISAR":
+                motivo = "Identidad o datos ambiguos; revisión manual"
+            filas.append({
+                "ruc": comparacion["ruc"], "libro": comparacion["libro"],
+                "periodo_objetivo": comparacion["periodo"], "decision": decision,
+                "resultado_comparacion": fila["estado"], "pendiente": motivo,
+                **{k: doc.get(k) for k in campos},
+            })
+    if not filas:
+        raise ValueError("No hay candidatos locales para la decisión seleccionada.")
+    # Evitar ejecución de fórmulas en hojas de cálculo para texto libre;
+    # conservar los importes negativos como números.
+    text_fields = {"serie", "numero", "contraparte", "razon_social", "serie_modificada", "numero_modificado"}
+    for fila in filas:
+        for key in text_fields:
+            val = fila.get(key)
+            if isinstance(val, str) and val.lstrip().startswith(("=", "+", "-", "@")):
+                fila[key] = "'" + val
+    path = Path(path)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="", dir=path.parent,
+                                         prefix=".sire-", suffix=".tmp", delete=False) as file:
+            temp = Path(file.name)
+            writer = csv.DictWriter(file, fieldnames=("ruc", "libro", "periodo_objetivo", "decision",
+                "resultado_comparacion", "pendiente", *campos))
+            writer.writeheader()
+            writer.writerows(filas)
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+    return len(filas)

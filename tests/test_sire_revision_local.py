@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from desktop.app.services.sire_revision_local import (
-    leer_borrador, guardar_borrador, ruta_historial, anotar_historial, leer_historial, verificar_preparacion,
+    leer_borrador, guardar_borrador, ruta_historial, anotar_historial, leer_historial, verificar_preparacion, exportar_revision_csv,
 )
 
 RUC = "20123456789"
@@ -68,6 +68,19 @@ class RevisionLocalTests(unittest.TestCase):
         self.assertEqual(eventos[1]["decision"], "ACEPTAR")
         self.assertEqual(leer_historial(ruta_historial(root, 8, "rce", PERIODO)), [])
         self.assertEqual(leer_historial(ruta_historial(root, 7, "rvie", PERIODO)), [])
+
+    def test_exporta_candidato_sin_permitir_carga_y_escapa_formula(self):
+        import csv
+        result = self.cargar(self.data)["comparacion"]
+        result["filas"][0]["local"][0]["razon_social"] = "=1+2"
+        path = self.path.with_suffix(".csv")
+        self.assertEqual(exportar_revision_csv(path, result, "COMPLEMENTAR"), 1)
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            row = next(csv.DictReader(f))
+        self.assertIn("no habilitado", row["pendiente"])
+        self.assertEqual(row["razon_social"], "'=1+2")
+        with self.assertRaises(ValueError):
+            exportar_revision_csv(path, result, "ACEPTAR")
 
     def test_guardado_atomico_y_recuperable(self):
         guardar_borrador(self.path, self.data)

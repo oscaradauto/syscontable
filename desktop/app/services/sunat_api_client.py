@@ -148,6 +148,32 @@ class SunatApiClient:
             f"/api/v1/empresas/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets/{ticket}",
             timeout=max(self.timeout, 180))
 
+    def asignar_periodo_comprobante(self, empresa_id, comprobante_id, periodo):
+        return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",
+                             json={"periodo_tributario": periodo})
+
+    def preparar_operacion_sire(self, empresa_id, libro, periodo, accion):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones",
+                             json={"accion": accion}, timeout=max(self.timeout, 90))
+
+    def listar_operaciones_sire(self, empresa_id, libro, periodo):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones")
+
+    def revisar_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/revisar",
+                             timeout=max(self.timeout, 90))
+
+    def ejecutar_operacion_sire(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/ejecutar",
+                             json={"confirmacion": confirmacion, "huella": huella}, timeout=max(self.timeout, 120))
+
+    def seguimiento_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/seguimiento",
+                             timeout=max(self.timeout, 90))
+
+    def eventos_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/eventos")
+
     def obtener_empresa(self, empresa_id):
         return self._request("GET", f"/api/v1/empresas/{empresa_id}")
 

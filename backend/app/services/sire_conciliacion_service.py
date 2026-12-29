@@ -199,7 +199,15 @@ def _local(comprobante):
         "fecha_emision": comprobante.fecha_emision.isoformat(),
         "moneda": comprobante.codigo_moneda, "total": str(comprobante.importe_total),
         "base": str(comprobante.base_gravada), "igv": str(comprobante.igv),
-        "estado": comprobante.estado,
+        "estado": comprobante.estado, "periodo_tributario": comprobante.periodo_tributario,
+        "fecha_vencimiento": comprobante.fecha_vencimiento.isoformat() if comprobante.fecha_vencimiento else None,
+        "tipo_cambio": str(comprobante.tipo_cambio) if comprobante.tipo_cambio is not None else None,
+        "base_exonerada": str(comprobante.base_exonerada), "base_inafecta": str(comprobante.base_inafecta),
+        "isc": str(comprobante.isc), "otros_tributos": str(comprobante.otros_tributos),
+        "otros_cargos": str(comprobante.otros_cargos),
+        "tipo_comprobante_modificado": comprobante.tipo_comprobante_modificado,
+        "serie_modificada": comprobante.serie_modificada, "numero_modificado": comprobante.numero_modificado,
+        "fecha_emision_modificada": comprobante.fecha_emision_modificada.isoformat() if comprobante.fecha_emision_modificada else None,
     }
 
 
@@ -209,9 +217,11 @@ def comparar(propuesta, locales, libro, periodo):
         sunat[_clave(doc, libro) or ("incompleto_sunat", idx)].append(doc)
     for doc in locales:
         key = _clave(doc, libro) or ("incompleto_local", doc["id"])
-        # Incluye coincidencias fuera del mes de emisión (especialmente RCE).
-        # Los exclusivos locales se aproximan por fecha de emisión, no por período fiscal.
-        if key in sunat or doc["fecha_emision"][:7].replace("-", "") == periodo:
+        # La asignación explícita prevalece sobre la fecha de emisión. Una
+        # coincidencia asignada a otro período se muestra para revisión.
+        asignado = doc.get("periodo_tributario")
+        if key in sunat or asignado == periodo or (
+                asignado is None and doc["fecha_emision"][:7].replace("-", "") == periodo):
             local[key].append(doc)
     filas = []
     for key in dict.fromkeys([*sunat, *local]):
@@ -220,12 +230,15 @@ def comparar(propuesta, locales, libro, periodo):
         if len(s) > 1 or len(l) > 1 or len(key) != 4:
             estado = "REVISAR"
             motivos.append("Identificador incompleto o repetido; no se vincula automáticamente.")
+        elif l and l[0].get("periodo_tributario") not in (None, periodo):
+            estado = "REVISAR"
+            motivos.append("El comprobante local está asignado a otro período tributario.")
         elif s and s[0]["observaciones"]:
             estado = "REVISAR"
             motivos.extend(s[0]["observaciones"])
         elif not s:
             estado = "SOLO_LOCAL"
-            motivos.append("Emitido en este mes; no figura en la propuesta descargada.")
+            motivos.append("Asignado al período; no figura en la propuesta." if l[0].get("periodo_tributario") else "Emitido en el mes, sin período asignado; no figura en la propuesta.")
         elif not l:
             estado = "SOLO_SUNAT"
             motivos.append("No encontrado en los comprobantes locales de este libro.")
@@ -246,8 +259,7 @@ def comparar(propuesta, locales, libro, periodo):
     counts = Counter(f["estado"] for f in filas)
     return {"filas": filas, "conteos": {e: counts[e] for e in ESTADOS},
             "total_sunat": len(propuesta), "total_local": sum(len(f["local"]) for f in filas),
-            "criterio_local": "Comprobantes emitidos en el mes más coincidencias por identidad de otros meses. "
-            "Syscontable aún no almacena período tributario de cada comprobante."}
+            "criterio_local": "Período tributario explícito. Los comprobantes sin asignación se muestran por emisión o identidad solo para revisión; no son candidatos confirmados de carga."}
 
 
 class SireConciliacionService(SunatApiService):

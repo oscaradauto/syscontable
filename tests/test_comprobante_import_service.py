@@ -41,6 +41,19 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.db.get.return_value = SimpleNamespace(activo=True)
         self.service = ComprobanteImportService(self.db)
 
+    def test_importa_periodo_tributario_y_rechaza_mes_invalido(self):
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(ENCABEZADOS + ["periodo_tributario"])
+        base = ["COMPRA", "01", "E001", "100", "6", "20123456789", "PROVEEDOR", "29/11/2026", "118.00"]
+        writer.writerow(base + ["202612"])
+        writer.writerow(base[:3] + ["101"] + base[4:] + ["202613"])
+        with patch.object(self.service, "_claves_existentes", return_value=set()):
+            result = self.service.previsualizar(1, buffer.getvalue().encode(), "compras.csv")
+        self.assertEqual(result["validos"], 1)
+        self.assertEqual(result["filas"][0]["datos"]["periodo_tributario"], "202612")
+        self.assertNotEqual(result["filas"][1]["estado"], "VALIDO")
+
     def test_previsualiza_csv_y_detecta_duplicado_dentro_del_archivo(self):
         contenido = crear_csv([
             ["VENTA", "01", "F001", "100", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
