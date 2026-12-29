@@ -342,12 +342,13 @@ class ComprobanteImportService:
             raise ValueError("No se pueden importar comprobantes en una empresa inactiva.")
 
         filas, formato = self._leer_filas(contenido, filename)
+        origen = "EXCEL" if formato == "XLSX" else "CSV"
         resultados = []
         claves_candidatas = set()
 
         for numero_fila, fila in filas:
             try:
-                comprobante = self._validar_fila(fila, formato, filename)
+                comprobante = self._validar_fila(fila, origen, filename)
                 clave = self._clave(comprobante)
                 claves_candidatas.add(clave)
                 resultados.append({
