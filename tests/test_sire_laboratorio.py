@@ -128,7 +128,7 @@ class LaboratorioTests(unittest.TestCase):
                         esperar(view)
                     self.assertTrue(view.preview_button.isEnabled(), view.message.text())
                     self.assertTrue(view.zip_button.isEnabled())
-                    self.assertFalse(view.send_button.isEnabled())
+                    self.assertFalse(hasattr(view, "send_button"))
                     a = view._op["archivo"]
                     result = lab.descargar_archivo_sire(EMPRESA_ID, libro, PERIODO, view._op["id"])
                     archivo = inspeccionar_archivo(result, a)
@@ -148,7 +148,7 @@ class LaboratorioTests(unittest.TestCase):
                         view.zip_button.click()
                         esperar(view)
                     self.assertEqual(path.read_bytes(), archivo.zip_bytes)
-                    self.assertFalse(view.send_button.isEnabled())
+                    self.assertFalse(hasattr(view, "send_button"))
                     # Cambiar de decisión no conserva acceso a un archivo de otra acción.
                     view.decision.setCurrentIndex(view.decision.findData("ACEPTAR"))
                     self.assertFalse(view.preview_button.isEnabled())

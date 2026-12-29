@@ -147,7 +147,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         title = QLabel(f"Propuesta {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Modo consulta y preparación local. Envíos a SUNAT bloqueados.")
+        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Consulta y preparación tributaria local, sin envío. "
+                        "Pendientes: certificación de envíos reales y presentación definitiva.")
         status.setWordWrap(True)
         status.setTextFormat(Qt.TextFormat.PlainText)
         status.setObjectName("muted")
@@ -183,24 +184,26 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.history_button = QPushButton("Historial local")
         self.history_button.clicked.connect(self._mostrar_historial)
         acciones.addWidget(self.history_button)
-        acciones.addStretch()
-        layout.addLayout(acciones)
-        acciones = QHBoxLayout()
         self.operations_button = QPushButton("Operaciones de prueba" if simulado else "Operaciones MySQL")
         self.operations_button.clicked.connect(self._listar_operaciones)
         acciones.addWidget(self.operations_button)
-        self.prepare_button = QPushButton("Preparar aceptación")
-        self.prepare_button.clicked.connect(self._preparar_aceptacion)
-        acciones.addWidget(self.prepare_button)
-        self.review_button = QPushButton("Revisar / seguir operación")
-        self.review_button.clicked.connect(self._revisar_operacion)
-        acciones.addWidget(self.review_button)
-        self.send_button = QPushButton("Envío SUNAT bloqueado")
-        self.send_button.setToolTip("Esta rama no permite aceptar, complementar ni reemplazar en SUNAT.")
-        acciones.addWidget(self.send_button)
+        # La consulta de reportes históricos sigue siendo de solo lectura y
+        # solo se muestra cuando un ticket anterior tiene reportes disponibles.
+        self.report_button = QPushButton("Descargar reporte de ticket")
+        self.report_button.clicked.connect(self._descargar_reporte)
+        self.report_button.hide()
+        acciones.addWidget(self.report_button)
         acciones.addStretch()
         layout.addLayout(acciones)
+
         archivos = QHBoxLayout()
+        self.prepare_button = QPushButton("Preparar aceptación")
+        self.prepare_button.setToolTip("Prepara una revisión local; no acepta ni modifica la propuesta en SUNAT.")
+        self.prepare_button.clicked.connect(self._preparar_aceptacion)
+        archivos.addWidget(self.prepare_button)
+        self.review_button = QPushButton("Revisar preparación")
+        self.review_button.clicked.connect(self._revisar_operacion)
+        archivos.addWidget(self.review_button)
         self.validation_button = QPushButton("Ver validaciones")
         self.validation_button.clicked.connect(self._ver_validaciones)
         archivos.addWidget(self.validation_button)
@@ -210,9 +213,6 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.zip_button = QPushButton("Guardar ZIP para validar")
         self.zip_button.clicked.connect(self._descargar_zip)
         archivos.addWidget(self.zip_button)
-        self.report_button = QPushButton("Descargar reporte SUNAT")
-        self.report_button.clicked.connect(self._descargar_reporte)
-        archivos.addWidget(self.report_button)
         archivos.addStretch()
         layout.addLayout(archivos)
         self.message = QLabel("Solicita la propuesta sin filtros o recupera un ticket existente. También puedes abrir el archivo original de SUNAT.")
@@ -337,7 +337,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
             self.decision.setCurrentIndex(self.decision.findData(result.get("accion", "ACEPTAR")))
         estado = result.get("estado", "")
         textos = {
-            "REVISION_PENDIENTE": "Revisión preparada. Pulsa Revisar / seguir operación hasta recuperar la propuesta.",
+            "REVISION_PENDIENTE": "Revisión preparada. Pulsa Revisar preparación hasta recuperar la propuesta.",
             "LISTO": "Revisa toda la comparación, incluidos los Solo Syscontable y las diferencias. La revisión vence a los 15 minutos de su creación.",
             "ARCHIVO_OBSERVADO": "El archivo tiene requisitos pendientes. Pulsa Ver validaciones, corrige los datos y prepara una nueva revisión.",
             "TICKET_RECIBIDO": "SUNAT entregó ticket de operación. Consulta su seguimiento; no implica presentación del libro.",
@@ -581,14 +581,17 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.prepare_button.setEnabled(not self._busy)
         self.review_button.setEnabled(not self._busy and bool(self._op))
         op = self._op or {}
+        self.review_button.setText("Consultar ticket de operación" if op.get("ticket_operacion") else "Revisar preparación")
         accion = self.decision.currentData() or "ACEPTAR"
         self.prepare_button.setText({"ACEPTAR":"Preparar aceptación", "COMPLEMENTAR":"Preparar complemento",
                                      "REEMPLAZAR":"Preparar reemplazo"}[accion])
         self.validation_button.setEnabled(not self._busy and bool(op.get("archivo") or op.get("errores_archivo")))
         self.preview_button.setEnabled(self._archivo_listo())
         self.zip_button.setEnabled(self._archivo_listo())
-        self.report_button.setEnabled(not self._busy and op.get("estado") == "TERMINADO_VERIFICAR" and bool(op.get("reportes")))
-        self.send_button.setEnabled(False)
+        reporte_disponible = (not self.simulado and bool(op.get("ticket_operacion")) and
+                            op.get("estado") == "TERMINADO_VERIFICAR" and bool(op.get("reportes")))
+        self.report_button.setVisible(reporte_disponible)
+        self.report_button.setEnabled(not self._busy and reporte_disponible)
         self.filter.setEnabled(ready)
         self.decision.setEnabled(ready)
         self.save_button.setEnabled(ready and not self.simulado and bool(self.decision.currentData()))
@@ -944,7 +947,7 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         title = QLabel(f"Registro presentado {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        note = QLabel("SUNAT informa que este período ya está presentado. No corresponde preparar una nueva decisión de aceptación, complemento o reemplazo de la propuesta.")
+        note = QLabel("SUNAT informa que este período ya está presentado. Solo consulta y descarga del registro existente.")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.message = QLabel("Solicita el archivo del registro presentado. La consulta no modifica SUNAT ni MySQL.")

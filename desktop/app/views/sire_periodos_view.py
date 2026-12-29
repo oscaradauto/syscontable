@@ -79,7 +79,7 @@ class SirePeriodosView(QWidget):
         title = QLabel("SIRE · RVIE / RCE")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        subtitle = QLabel("Consulta los registros electrónicos de ventas y compras por ejercicio y período tributario.")
+        subtitle = QLabel("Consulta y preparación tributaria de ventas y compras por ejercicio y período, sin envío. La certificación de envíos reales y la presentación definitiva quedan pendientes.")
         subtitle.setWordWrap(True)
         subtitle.setObjectName("subtitle")
         layout.addWidget(subtitle)

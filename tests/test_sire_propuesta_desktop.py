@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QThreadPool
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from backend.app.services.sire_conciliacion_service import comparar, leer_propuesta
 from desktop.app.views.sire_propuesta_view import SirePropuestaDialog, SireRegistroDialog, generar_borrador
@@ -75,7 +75,7 @@ class DesktopTests(unittest.TestCase):
         self.view.review_button.click()
         self.esperar()
         self.assertEqual(self.view.table.rowCount(), 3)
-        self.assertFalse(self.view.send_button.isEnabled())
+        self.assertFalse(hasattr(self.view, "send_button"))
         self.view.decision.setCurrentIndex(self.view.decision.findData("COMPLEMENTAR"))
         self.assertTrue(self.view.export_button.isEnabled())
         self.view.ticket.setText("123456")
@@ -88,13 +88,45 @@ class DesktopTests(unittest.TestCase):
         self.view.decision.setCurrentIndex(self.view.decision.findData("ACEPTAR"))
         self.view._op = dict(estado="LISTO", accion="ACEPTAR", envio_habilitado=True, id="op")
         self.view._buttons()
-        self.assertFalse(self.view.send_button.isEnabled())
+        self.assertFalse(hasattr(self.view, "send_button"))
         self.view._ejecutar_operacion()
         self.api.ejecutar_operacion_sire.assert_not_called()
         client = SunatApiClient()
         with patch.object(client, "_request") as request, self.assertRaises(SunatApiError):
             client.ejecutar_operacion_sire(7, "rvie", PERIODO, "op", "prueba", "a"*64)
         request.assert_not_called()
+
+    def test_pantalla_solo_consulta_y_preparacion_y_reportes_contextuales(self):
+        for libro in ("rvie", "rce"):
+            with self.subTest(libro=libro):
+                view = SirePropuestaDialog(self.api, 7, libro, PERIODO, "No presentado")
+                try:
+                    view.show()
+                    self.app.processEvents()
+                    visibles = {b.text() for b in view.findChildren(QPushButton) if b.isVisible()}
+                    self.assertTrue({"Solicitar descarga", "Consultar ticket y comparar", "Abrir TXT / ZIP",
+                        "Abrir borrador JSON", "Historial local", "Operaciones MySQL", "Preparar aceptación",
+                        "Revisar preparación", "Ver validaciones", "Vista previa TXT",
+                        "Guardar ZIP para validar", "Guardar borrador local", "Requisitos de preparación",
+                        "Exportar candidatos CSV", "Ver detalle", "Cerrar"} <= visibles)
+                    self.assertFalse(any("envío" in t.lower() or "confirmar" in t.lower()
+                                         or "presentar" in t.lower() for t in visibles))
+                    self.assertFalse(view.report_button.isVisible())
+                    self.assertTrue(any("certificación de envíos reales y presentación definitiva" in l.text()
+                                        for l in view.findChildren(QLabel)))
+                    view._op = {"estado": "TERMINADO_VERIFICAR", "ticket_operacion": TICKET,
+                                "reportes": [{"nombre": "reporte.zip", "tipo": "1"}]}
+                    view._buttons()
+                    self.assertTrue(view.report_button.isVisible())
+                    self.assertTrue(view.report_button.isEnabled())
+                    self.assertEqual(view.review_button.text(), "Consultar ticket de operación")
+                    view._op = None
+                    view._buttons()
+                    self.assertFalse(view.report_button.isVisible())
+                finally:
+                    view.close()
+                    view.deleteLater()
+                    self.app.processEvents()
 
     def test_prepara_complemento_y_guarda_zip_sin_envio(self):
         from tempfile import TemporaryDirectory
@@ -128,7 +160,7 @@ class DesktopTests(unittest.TestCase):
                 self.esperar()
             self.assertEqual(path.read_bytes(), a.contenido)
         self.assertEqual(self.view.table.rowCount(), 3)
-        self.assertFalse(self.view.send_button.isEnabled())
+        self.assertFalse(hasattr(self.view, "send_button"))
         self.api.ejecutar_operacion_sire.assert_not_called()
 
     def test_ticket_comparacion_filtro_decision_sin_envio(self):

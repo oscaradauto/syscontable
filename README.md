@@ -304,17 +304,19 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
 2. Mantén `SIRE_ENVIO_HABILITADO=false` y `SIRE_CARGA_HABILITADA=false` en el .env.
    Reinicia backend y escritorio. Ambas banderas se conservan por compatibilidad; esta rama rechaza envíos incluso si estuvieran en true.
 3. En un período **No Presentado**, selecciona **Preparar aceptación** y luego
-   **Revisar / seguir operación** cuando SUNAT genere el ticket. Revisa diferencias,
+   **Revisar preparación** cuando SUNAT genere el ticket. Revisa diferencias,
    documentos de ambos orígenes y asigna el período explícito desde el detalle de
    comprobantes locales editables. El campo opcional está disponible en las
    importaciones Excel/CSV. La API revalida la revisión y vence a los 15 minutos.
 4. **Operaciones MySQL** permite recuperar una operación y consultar sus eventos.
    Los borradores anteriores siguen siendo independientes y no autorizan envíos.
-5. **Envío SUNAT bloqueado** permanece deshabilitado. La decisión de trabajo
-   y su estado LISTO no constituyen aceptación ni presentación; son una revisión
-   local para evaluar con el contador.
+5. La pantalla no muestra botones de envío ni presentación. La decisión de
+   trabajo y su estado LISTO no constituyen aceptación ni presentación; son
+   preparación local para evaluar con el contador. Quedan pendientes la
+   certificación de los envíos reales y la presentación definitiva.
 6. Los intentos anteriores, si existieran, se conservan en el historial. La
-   consulta de sus tickets sigue disponible y no permite iniciar otro envío.
+   consulta de sus tickets sigue disponible mediante **Consultar ticket de operación**
+   y solo se muestra la descarga de reporte cuando está disponible. No permite iniciar otro envío.
    Un ticket terminado no equivale a una constancia de presentación.
 7. **Exportar candidatos CSV** sigue siendo un archivo de trabajo, no un
    archivo de carga. Para generar el TXT/ZIP usa el siguiente flujo.
@@ -344,7 +346,7 @@ No utilices datos inventados en un envío real.
 2. Elige **Complementar** o **Reemplazar** en Decisión de trabajo. Pulsa
    **Preparar complemento** (indica el correlativo real, 01–99) o
    **Preparar reemplazo**. La API solicita un nuevo ticket de revisión y registra
-   la operación MySQL. Pulsa **Revisar / seguir operación** hasta obtener LISTO
+   la operación MySQL. Pulsa **Revisar preparación** hasta obtener LISTO
    o ARCHIVO_OBSERVADO. En **Ver validaciones** aparecen los motivos por
    comprobante; no se produce un archivo parcial.
 3. **Guardar ZIP para validar** genera y descarga el ZIP con un único TXT,
@@ -410,7 +412,7 @@ python -m desktop.sire_laboratorio
 2. Pulsa **Solicitar descarga**, luego **Consultar ticket y comparar** hasta
    obtener la comparación (primera consulta pendiente, segunda lista).
 3. Selecciona **Complementar propuesta**, pulsa **Preparar complemento**,
-   indica 01 y confirma la preparación local. Pulsa **Revisar / seguir operación**
+   indica 01 y confirma la preparación local. Pulsa **Revisar preparación**
    hasta LISTO. Abre **Vista previa TXT**, guarda el TXT y después el ZIP.
 4. Repite con **Reemplazar propuesta** y con el otro libro. Resultado esperado:
 
