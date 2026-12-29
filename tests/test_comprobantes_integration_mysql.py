@@ -102,11 +102,16 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
         return response.json()
 
     def _cambiar_estado(self, comprobante_id, estado):
-        comprobante = self.db.get(Comprobante, comprobante_id)
-        self.assertIsNotNone(comprobante)
-        comprobante.estado = estado
-        self.db.commit()
-        self.db.expire_all()
+        # Usar una sesión nueva evita conservar el snapshot REPEATABLE READ
+        # abierto por otros tests y permite ver los commits del TestClient.
+        with SessionLocal() as db:
+            comprobante = db.get(Comprobante, comprobante_id)
+            self.assertIsNotNone(
+                comprobante,
+                f"No se encontró el comprobante {comprobante_id} para cambiarlo a {estado}.",
+            )
+            comprobante.estado = estado
+            db.commit()
 
     def test_ciclo_crud_y_control_de_duplicados(self):
         url = self._url()
