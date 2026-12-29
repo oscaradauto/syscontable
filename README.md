@@ -267,12 +267,32 @@ Ejecutar las pruebas unitarias de configuración OAuth:
 La aplicación incluye una opción **Actualizar sistema** que consulta la última versión estable publicada en GitHub Releases. No consulta ramas de desarrollo ni descarga código fuente de Git.
 
 - El instalador de Windows se genera con PyInstaller e Inno Setup 6.
-- El paquete incluye la aplicación de escritorio y la API local.
+- El paquete incluye la aplicación de escritorio, la API local y las migraciones Alembic.
 - La API local se inicia junto con la aplicación instalada y se cierra al salir.
 - La configuración local se conserva en el archivo .env de la carpeta de instalación.
 - Antes de instalar una actualización, el escritorio descarga el instalador y valida su SHA-256.
 - El workflow de publicación solo acepta tags vX.Y.Z cuyo commit ya sea antecesor de main.
 - Los cambios de ramas de trabajo no se ofrecen hasta integrarse en main y publicarse como una versión estable.
+
+### Actualizar una instalación existente (MySQL)
+
+Antes de actualizar, exporta una copia de seguridad de la base local y conserva
+el archivo `.env` (incluida su clave de cifrado) en un lugar seguro. Cierra
+también cualquier backend iniciado manualmente. Al iniciar el backend
+empaquetado, se aplica `alembic upgrade head` sobre la base configurada en el
+`.env`, antes de admitir consultas. No se necesita Python ni ejecutar SQL
+manualmente. MySQL debe estar disponible y el usuario necesita permisos de
+creación y modificación de tablas. No se cambia la base configurada, no se
+borra información ni se ejecutan downgrades. Si la base ya tiene la última
+revisión, no se repiten las migraciones. Si existen tablas sin historial Alembic,
+la versión es desconocida o una migración falla, el backend no inicia; no
+recrees tablas ni ejecutes `stamp` para forzar la actualización. MySQL puede
+aplicar DDL parcialmente, así que conserva el respaldo y revisa el error.
+
+Para diagnosticar desde PowerShell, dentro de la carpeta de instalación y con
+el backend cerrado, puedes ejecutar `.\SyscontableBackend.exe --migrate-only`.
+El comando aplica únicamente migraciones y termina sin iniciar la API.
+`--migration-info` muestra la revisión incluida sin conexión a MySQL.
 
 ### Generar un instalador local
 
@@ -309,7 +329,7 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
 
 ### Preparación y auditoría del SIRE
 
-1. Haz respaldo de MySQL y detén el backend. Ejecuta `python -m alembic upgrade head`.
+1. Haz respaldo de MySQL y detén el backend. En desarrollo ejecuta `python -m alembic upgrade head`; la instalación empaquetada lo aplica al iniciar.
    La revisión `e1b7c492a830` añade período tributario y auditoría; la revisión
    `f3a8d216c740` añade el perfil SIRE nullable y los manifiestos. No se infieren
    períodos ni perfiles históricos.

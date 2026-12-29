@@ -80,17 +80,29 @@ def _start_packaged_backend():
 
     backend_exe = Path(sys._MEIPASS) / "backend" / "SyscontableBackend.exe"
     if not backend_exe.is_file():
-        QMessageBox.critical(
-            None, "Syscontable", "No se encontró el ejecutable local de la API."
-        )
-        return None
+        raise RuntimeError("No se encontró el ejecutable local de la API.")
 
     health_url = "http://127.0.0.1:8000/api/v1/health"
-    try:
-        requests.get(health_url, timeout=1).raise_for_status()
+
+    def check_version():
+        try:
+            response = requests.get(health_url, timeout=1)
+            response.raise_for_status()
+        except requests.RequestException:
+            return False
+        try:
+            is_current = response.json().get("packaged_version") == VERSION
+        except (ValueError, AttributeError):
+            is_current = False
+        if not is_current:
+            raise RuntimeError(
+                "Hay una API anterior o de desarrollo en el puerto 8000. "
+                "Ciérrala y vuelve a iniciar Syscontable."
+            )
+        return True
+
+    if check_version():
         return None
-    except requests.RequestException:
-        pass
 
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
@@ -100,29 +112,25 @@ def _start_packaged_backend():
             creationflags=creation_flags,
         )
     except OSError as error:
-        QMessageBox.critical(None, "Syscontable", f"No se pudo iniciar la API: {error}")
-        return None
+        raise RuntimeError("No se pudo iniciar la API local.") from error
 
-    for _ in range(25):
+    # La primera apertura puede tardar mientras MySQL migra el esquema.
+    # No terminar el proceso a mitad de una migración DDL.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
         if process.poll() is not None:
-            QMessageBox.warning(
-                None,
-                "API de Syscontable",
-                "La API local se cerró al iniciar. Verifica el archivo .env y MySQL.",
+            raise RuntimeError(
+                "La API se cerró al iniciar. Verifica MySQL, el archivo .env y "
+                "el estado de las migraciones. No fuerces la recreación de tablas."
             )
-            return None
-        try:
-            requests.get(health_url, timeout=1).raise_for_status()
+        if check_version():
             return process
-        except requests.RequestException:
-            time.sleep(0.4)
+        time.sleep(0.4)
 
-    QMessageBox.warning(
-        None,
-        "API de Syscontable",
-        "La API no respondió. Verifica la configuración local y MySQL.",
+    raise RuntimeError(
+        "La API aún no respondió. Puede estar actualizando MySQL; "
+        "espera y vuelve a abrir Syscontable. No interrumpas el proceso."
     )
-    return process
 
 
 def _stop_packaged_backend(process):
@@ -136,7 +144,11 @@ def _stop_packaged_backend(process):
 
 def main():
     app = QApplication(sys.argv)
-    backend_process = _start_packaged_backend()
+    try:
+        backend_process = _start_packaged_backend()
+    except RuntimeError as error:
+        QMessageBox.critical(None, "API de Syscontable", str(error))
+        return 1
     app.aboutToQuit.connect(lambda: _stop_packaged_backend(backend_process))
     window = SyscontableWindow()
     window.showMaximized()

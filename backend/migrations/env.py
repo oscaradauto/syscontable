@@ -36,18 +36,24 @@ def run_migrations_offline():
         context.run_migrations()
 
 
+def migrate_connection(connection):
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations_online():
-    """Ejecuta migraciones utilizando una conexión SQLAlchemy."""
-
-    with engine.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True
-        )
-
-        with context.begin_transaction():
-            context.run_migrations()
+    """Reutiliza la conexión bloqueada por el instalador cuando corresponda."""
+    connection = config.attributes.get("connection")
+    if connection is not None:
+        migrate_connection(connection)
+    else:
+        with engine.connect() as connection:
+            migrate_connection(connection)
 
 
 if context.is_offline_mode():
