@@ -72,13 +72,10 @@ class ImportViewTests(unittest.TestCase):
             {"id": 9, "ruc": "20999999999", "razon_social": "INACTIVA", "activo": False},
         ]
         self.api.previsualizar_importacion.return_value = vista()
-        self.view = ComprobanteImportView(api_client=self.api)
+        self.view = ComprobanteImportView(7, "20123456789 · EMPRESA PRUEBA", api_client=self.api)
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "lote.csv"
         self.path.write_bytes(b"archivo original")
-        self.view.refresh_companies()
-        self._wait()
-        self.view.company_combo.setCurrentIndex(self.view.company_combo.findData(7))
         self.view._load_file(str(self.path))
 
     def tearDown(self):
@@ -105,7 +102,8 @@ class ImportViewTests(unittest.TestCase):
 
     def test_revision_obligatoria_y_solo_validos_seleccionables(self):
         self.assertFalse(self.view.confirm_button.isEnabled())
-        self.assertEqual(self.view.company_combo.findData(9), -1)
+        self.assertEqual(self.view._company_id(), 7)
+        self.api.listar_empresas.assert_not_called()
         self._preview()
         self.assertEqual(self.view.table.rowCount(), 5)
         self.api.confirmar_importacion.assert_not_called()
@@ -140,12 +138,11 @@ class ImportViewTests(unittest.TestCase):
         self.assertEqual(self.view.table.item(1, 2).text(), "Importado")
         self.assertEqual(self.view.table.item(0, 2).text(), "No importado")
 
-    def test_cambio_empresa_invalida_revision_y_error_no_reintenta(self):
+    def test_empresa_fija_y_error_de_confirmacion_no_reintenta(self):
         self._preview()
-        self.view.company_combo.setCurrentIndex(self.view.company_combo.findData(8))
-        self.assertFalse(self.view.confirm_button.isEnabled())
-        self.assertEqual(self.view.table.rowCount(), 0)
-        self._preview()
+        self.assertEqual(self.view.company_label.text(), "20123456789 · EMPRESA PRUEBA")
+        self.api.previsualizar_importacion.assert_called_once_with(7, "lote.csv", b"archivo original")
+        self.api.listar_empresas.assert_not_called()
         self.api.confirmar_importacion.side_effect = SunatApiError("Conflicto de duplicados")
         with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
             self.view._confirm()

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
 from desktop.app.views.update_view import UpdateView
+from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.version import VERSION
 
 
@@ -112,7 +113,8 @@ class SunatWorkspaceView(QWidget):
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
             ("⇢   Guías de remisión", 3),
-            ("↻   Actualizar sistema", 4),
+            ("▤   Comprobantes", 4),
+            ("↻   Actualizar sistema", 5),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -122,9 +124,9 @@ class SunatWorkspaceView(QWidget):
             side.addWidget(button)
 
         side.addStretch()
-        logout = QPushButton("←   Salir")
-        logout.clicked.connect(self._logout)
-        side.addWidget(logout)
+        self.logout_button = QPushButton("←   Salir")
+        self.logout_button.clicked.connect(self._logout)
+        side.addWidget(self.logout_button)
 
         main = QVBoxLayout()
         main.setContentsMargins(0, 0, 0, 0)
@@ -148,7 +150,13 @@ class SunatWorkspaceView(QWidget):
         self.pages.addWidget(self._build_sire_page())
         self.pages.addWidget(self._build_cpe_page())
         self.pages.addWidget(self._build_gre_page())
-        self.pages.addWidget(UpdateView())
+        self.comprobantes_view = ComprobanteImportView(
+            self.empresa_id, self.empresa_label, api_client=self.api
+        )
+        self.comprobantes_view.busy_changed.connect(self._import_busy_changed)
+        self.pages.addWidget(self.comprobantes_view)
+        self.update_view = UpdateView()
+        self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
 
         root.addWidget(sidebar)
@@ -441,6 +449,21 @@ class SunatWorkspaceView(QWidget):
             + "\n".join(f"{key}: {value}" for key, value in result.items())
         )
 
+    def _import_busy_changed(self, busy: bool):
+        # No cambiar de sesión ni iniciar otra petición con el mismo cliente
+        # mientras se valida o confirma un lote.
+        for button in self.nav_buttons:
+            button.setEnabled(not busy)
+        self.logout_button.setEnabled(not busy)
+
     def _logout(self):
+        if self.comprobantes_view.is_busy:
+            return
+        worker = self.update_view._worker
+        if worker is not None and worker.isRunning():
+            QMessageBox.information(
+                self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
+            )
+            return
         if callable(self.on_logout):
             self.on_logout()

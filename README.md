@@ -111,9 +111,18 @@ El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambi
 
 ## Importación de comprobantes (Excel y CSV)
 
-En la pestaña **Comprobantes** del escritorio, selecciona una empresa activa y un archivo
-`.csv` o `.xlsx` (máximo 10 MB y 5.000 comprobantes; en Excel se usa la hoja activa).
-No se requiere autenticar SUNAT para registrar archivos locales.
+En **Conexión SUNAT**, selecciona una empresa activa, autentícate y abre
+**Comprobantes** en el menú lateral principal. Solo podrás importar para la empresa
+de esa sesión; para cambiar de empresa, pulsa **Salir** y vuelve a conectar.
+Selecciona un archivo `.csv` o `.xlsx` (máximo 10 MB y 5.000 comprobantes; en Excel
+se usa la hoja activa). La importación guarda datos localmente y no llama a SUNAT.
+
+Si no aparecen empresas activas, pulsa **Actualizar lista** o revisa **Configuración**.
+Verifica que el backend se inició con la base de datos que contiene las empresas:
+`syscontable_test` es una base separada cuyos datos de integración se limpian al
+terminar las pruebas. En PowerShell las variables de entorno de una terminal
+pueden seguir vigentes; detén el backend antes de cambiar de base y reinícialo
+con la configuración deseada. No copies credenciales reales a la base de pruebas.
 
 1. Pulsa **Plantilla CSV** para guardar los encabezados admitidos. Completa una fila
    por comprobante, con `VENTA` o `COMPRA` en `tipo_operacion`. Conserva los códigos

@@ -29,13 +29,14 @@ class SunatApiClient:
         path: str,
         *,
         allow_not_found: bool = False,
+        timeout: int | None = None,
         **kwargs,
     ):
         try:
             response = self.session.request(
                 method,
                 f"{self.base_url}{path}",
-                timeout=self.timeout,
+                timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
         except requests.RequestException as error:
@@ -191,5 +192,6 @@ class SunatApiClient:
             "POST",
             f"/api/v1/empresas/{empresa_id}/comprobantes/importacion/{accion}",
             files={"archivo": (Path(filename).name, contenido, mime)},
+            timeout=max(self.timeout, 90),
             **kwargs,
         )

@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget, QVBoxLayout, QWidget
 
-from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.empresas_view import EmpresasView
 from desktop.app.views.sunat_config_view import SunatConfigView
 from desktop.app.version import VERSION
@@ -57,14 +56,17 @@ class SyscontableWindow(QWidget):
         empresas_view = EmpresasView()
         tabs.addTab(sunat_view, "Conexion SUNAT")
         tabs.addTab(empresas_view, "Configuracion")
-        comprobantes_view = ComprobanteImportView()
-        tabs.addTab(comprobantes_view, "Comprobantes")
+        def session_changed(connected):
+            tabs.setTabEnabled(1, not connected)
+            tabs.tabBar().setVisible(not connected)
+
+        sunat_view.session_changed.connect(session_changed)
 
         def refresh_view(index):
             if tabs.widget(index) is sunat_view:
                 sunat_view.refresh_companies()
-            elif tabs.widget(index) is comprobantes_view:
-                comprobantes_view.refresh_companies()
+            elif tabs.widget(index) is empresas_view:
+                empresas_view._load_companies()
 
         tabs.currentChanged.connect(refresh_view)
         layout.addWidget(tabs)

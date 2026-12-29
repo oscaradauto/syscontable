@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
@@ -37,6 +37,8 @@ BLUE = "#4da6ff"
 
 class SunatConfigView(QWidget):
     """Pantalla de configuración y prueba de conexión SUNAT."""
+
+    session_changed = Signal(bool)
 
     def __init__(self, parent=None, api_client: SunatApiClient | None = None):
         super().__init__(parent)
@@ -214,7 +216,12 @@ class SunatConfigView(QWidget):
         self.company_combo.currentIndexChanged.connect(
             self._on_company_changed
         )
-        company_form.addRow("Empresa activa:", self.company_combo)
+        company_row = QHBoxLayout()
+        company_row.addWidget(self.company_combo, 1)
+        self.refresh_button = QPushButton("Actualizar lista")
+        self.refresh_button.clicked.connect(self.refresh_companies)
+        company_row.addWidget(self.refresh_button)
+        company_form.addRow("Empresa activa:", company_row)
         root.addWidget(company_group)
 
         credentials_group = QGroupBox("Credenciales de API SUNAT")
@@ -268,32 +275,44 @@ class SunatConfigView(QWidget):
 
     def refresh_companies(self):
         """Actualiza el selector al volver a la pestaña SUNAT."""
-        self._load_companies()
+        if self.stack.currentWidget() is self.connection_page:
+            self._load_companies()
 
     def _load_companies(self):
+        previous = self._selected_empresa_id()
+        self.refresh_button.setEnabled(False)
         self.status_label.setText("Consultando empresas...")
         try:
             companies = self.api.listar_empresas()
+            if not isinstance(companies, list):
+                raise SunatApiError("La API no devolvió una lista de empresas.")
+            companies = [company for company in companies if company.get("activo", True)]
+            error_message = None
         except SunatApiError as error:
-            self.status_label.setText(str(error))
-            return
+            companies = []
+            error_message = f"No se pudo cargar la lista de empresas: {error}"
+        finally:
+            self.refresh_button.setEnabled(True)
 
         self.company_combo.blockSignals(True)
         self.company_combo.clear()
         for company in companies:
             label = f"{company['ruc']}  ·  {company['razon_social']}"
             self.company_combo.addItem(label, company["id"])
+        self.company_combo.setCurrentIndex(
+            max(0, self.company_combo.findData(previous)) if companies else -1
+        )
         self.company_combo.blockSignals(False)
 
-        self.status_label.setText(
-            f"Se cargaron {len(companies)} empresa(s) activa(s)."
-            if companies
-            else "No hay empresas activas registradas."
-        )
-        if companies:
-            self._on_company_changed(self.company_combo.currentIndex())
-        else:
-            self._on_company_changed(-1)
+        self._on_company_changed(self.company_combo.currentIndex())
+        if error_message:
+            self.status_label.setText(error_message)
+        elif not companies:
+            self.status_label.setText(
+                "No hay empresas activas en la base de datos de la API. "
+                "Revisa Configuración y la base de datos del backend, "
+                "o pulsa Actualizar lista."
+            )
 
     def _on_company_changed(self, _index: int):
         self.client_id_input.clear()
@@ -495,6 +514,13 @@ class SunatConfigView(QWidget):
         )
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
+        self.session_changed.emit(True)
 
     def _return_to_connection(self):
         self.stack.setCurrentWidget(self.connection_page)
+        if hasattr(self, "workspace"):
+            self.stack.removeWidget(self.workspace)
+            self.workspace.deleteLater()
+            del self.workspace
+        self.refresh_companies()
+        self.session_changed.emit(False)

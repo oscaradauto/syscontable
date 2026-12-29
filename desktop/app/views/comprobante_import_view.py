@@ -1,4 +1,4 @@
-"""Revisión e importación local de comprobantes, sin conexión a SUNAT."""
+"""Importación local de comprobantes para la empresa de la sesión SUNAT."""
 
 import csv
 from pathlib import Path
@@ -72,9 +72,13 @@ def filas_elegibles(resultado, operacion=None):
 class ComprobanteImportView(QWidget):
     """Selecciona, previsualiza y autoriza un lote antes de persistirlo."""
 
-    def __init__(self, parent=None, api_client=None):
+    busy_changed = Signal(bool)
+
+    def __init__(self, empresa_id: int, empresa_label: str, parent=None, api_client=None):
         super().__init__(parent)
         self.api = api_client or SunatApiClient(timeout=90)
+        self._empresa_id = empresa_id
+        self._empresa_label = empresa_label
         self._filename = ""
         self._contenido = b""
         self._resultado = {}
@@ -125,17 +129,10 @@ class ComprobanteImportView(QWidget):
 
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.company_combo = QComboBox()
-        self.company_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.company_combo.setMinimumContentsLength(12)
-        self.company_combo.addItem("Selecciona una empresa activa", None)
-        self.company_combo.currentIndexChanged.connect(self._company_changed)
-        self.refresh_button = QPushButton("Actualizar")
-        self.refresh_button.clicked.connect(self.refresh_companies)
-        company_row = QHBoxLayout()
-        company_row.addWidget(self.company_combo, 1)
-        company_row.addWidget(self.refresh_button)
-        form.addRow("Empresa:", company_row)
+        self.company_label = QLabel(self._empresa_label)
+        self.company_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.company_label.setWordWrap(True)
+        form.addRow("Empresa conectada:", self.company_label)
 
         self.operation_combo = QComboBox()
         self.operation_combo.addItem("Ventas y compras (según el archivo)", None)
@@ -213,18 +210,22 @@ class ComprobanteImportView(QWidget):
         self.confirm_button.clicked.connect(self._confirm)
         footer.addWidget(self.confirm_button)
         layout.addLayout(footer)
-        self.status = QLabel("Selecciona una empresa y un archivo. Máximo 10 MB / 5.000 filas.")
+        self.status = QLabel("Selecciona un archivo para esta empresa. Máximo 10 MB / 5.000 filas.")
         self.status.setObjectName("muted")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
 
+    @property
+    def is_busy(self):
+        return self._busy
+
     def _company_id(self):
-        return self.company_combo.currentData()
+        return self._empresa_id
 
     def _sync_controls(self):
         for control in (
-            self.company_combo, self.operation_combo, self.refresh_button,
+            self.operation_combo,
             self.browse_button, self.template_button, self.filter_combo, self.table,
         ):
             control.setEnabled(not self._busy)
@@ -245,6 +246,7 @@ class ComprobanteImportView(QWidget):
         self._pending_kind = kind
         self.status.setText(message)
         self._sync_controls()
+        self.busy_changed.emit(True)
         self._task = _ApiTask(action)
         self._task.signals.result.connect(self._task_success)
         self._task.signals.error.connect(self._task_error)
@@ -255,67 +257,45 @@ class ComprobanteImportView(QWidget):
         self._pending_kind = None
         self._busy = False
         self._task = None
+        self.busy_changed.emit(False)
         return kind
 
     @Slot(object)
     def _task_success(self, result):
         kind = self._finish_task()
-        if kind == "empresas":
-            if not isinstance(result, list):
-                self._handle_error(kind, "Respuesta de empresas no válida.")
+        # Una confirmación debe informar qué filas quedaron efectivamente guardadas.
+        if not isinstance(result, dict) or not isinstance(result.get("filas"), list):
+            self._handle_error(kind, "La API devolvió un resultado no válido.")
+            return
+        if kind == "previsualizar" and result.get("seleccion_filas_disponible") is not True:
+            self._handle_error(
+                kind, "El backend no admite la selección segura de filas. "
+                "Actualiza y reinicia la API antes de importar."
+            )
+            return
+        if kind == "confirmar":
+            imported = result.get("filas_importadas")
+            if not isinstance(imported, list) or len(imported) != result.get("importados"):
+                self._handle_error(kind, "No se pudo verificar el resultado de la importación.")
                 return
-            previous = self._company_id()
-            self.company_combo.blockSignals(True)
-            self.company_combo.clear()
-            self.company_combo.addItem("Selecciona una empresa activa", None)
-            for company in result:
-                if company.get("activo", True):
-                    self.company_combo.addItem(
-                        f"{company['ruc']} · {company['razon_social']}", company["id"]
-                    )
-            index = self.company_combo.findData(previous)
-            self.company_combo.setCurrentIndex(max(0, index))
-            self.company_combo.blockSignals(False)
-            if self._company_id() != previous:
-                self._reset_review()
+        self._resultado = result
+        self._confirmable = kind == "previsualizar"
+        self._seleccion = (
+            filas_elegibles(result, self.operation_combo.currentData())
+            if self._confirmable else set()
+        )
+        self.filter_combo.setCurrentIndex(0)
+        self._render_table()
+        if self._confirmable:
             self.status.setText(
-                "Selecciona una empresa activa para continuar."
-                if self._company_id() is None else "Empresa disponible. Revisa el archivo antes de importar."
+                "No se ha guardado ningún comprobante. Revisa los datos y "
+                "desmarca las filas que no deseas importar. Doble clic para ver el detalle."
             )
         else:
-            # Una confirmación debe informar qué filas quedaron efectivamente guardadas.
-            if not isinstance(result, dict) or not isinstance(result.get("filas"), list):
-                self._handle_error(kind, "La API devolvió un resultado no válido.")
-                return
-            if kind == "previsualizar" and result.get("seleccion_filas_disponible") is not True:
-                self._handle_error(
-                    kind, "El backend no admite la selección segura de filas. "
-                    "Actualiza y reinicia la API antes de importar."
-                )
-                return
-            if kind == "confirmar":
-                imported = result.get("filas_importadas")
-                if not isinstance(imported, list) or len(imported) != result.get("importados"):
-                    self._handle_error(kind, "No se pudo verificar el resultado de la importación.")
-                    return
-            self._resultado = result
-            self._confirmable = kind == "previsualizar"
-            self._seleccion = (
-                filas_elegibles(result, self.operation_combo.currentData())
-                if self._confirmable else set()
+            self.status.setText(
+                f"Importación finalizada: {result['importados']} comprobante(s) guardado(s). "
+                "Los demás no se importaron. Previsualiza nuevamente para iniciar otro lote."
             )
-            self.filter_combo.setCurrentIndex(0)
-            self._render_table()
-            if self._confirmable:
-                self.status.setText(
-                    "No se ha guardado ningún comprobante. Revisa los datos y "
-                    "desmarca las filas que no deseas importar. Doble clic para ver el detalle."
-                )
-            else:
-                self.status.setText(
-                    f"Importación finalizada: {result['importados']} comprobante(s) guardado(s). "
-                    "Los demás no se importaron. Previsualiza nuevamente para iniciar otro lote."
-                )
         self._sync_controls()
 
     @Slot(str)
@@ -323,11 +303,6 @@ class ComprobanteImportView(QWidget):
         self._handle_error(self._finish_task(), message)
 
     def _handle_error(self, kind, message):
-        if kind == "empresas":
-            self.company_combo.blockSignals(True)
-            self.company_combo.clear()
-            self.company_combo.addItem("Selecciona una empresa activa", None)
-            self.company_combo.blockSignals(False)
         self._reset_review()
         if kind == "confirmar":
             message += (
@@ -337,9 +312,6 @@ class ComprobanteImportView(QWidget):
         self.status.setText(message)
         self._sync_controls()
 
-    def refresh_companies(self):
-        self._start_task("empresas", self.api.listar_empresas, "Consultando empresas activas...")
-
     def _reset_review(self):
         self._resultado = {}
         self._seleccion.clear()
@@ -347,10 +319,6 @@ class ComprobanteImportView(QWidget):
         self.summary.setText("Sin previsualización.")
         self.table.setRowCount(0)
         self._sync_controls()
-
-    def _company_changed(self):
-        self._reset_review()
-        self.status.setText("Empresa cambiada. Previsualiza el archivo para esta empresa.")
 
     def _choose_file(self):
         filename, _ = QFileDialog.getOpenFileName(
@@ -545,7 +513,7 @@ class ComprobanteImportView(QWidget):
         question.setTextFormat(Qt.TextFormat.PlainText)
         question.setText(
             f"Se guardarán {len(rows)} comprobante(s) autorizados del archivo "
-            f"{filename} en {self.company_combo.currentText()}.\n\n"
+            f"{filename} en {self._empresa_label}.\n\n"
             "No se enviarán datos a SUNAT. ¿Confirmas la importación?"
         )
         question.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
