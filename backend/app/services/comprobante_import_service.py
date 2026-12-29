@@ -203,7 +203,14 @@ class ComprobanteImportService:
             raise ImportFileError("No se pudo leer el archivo Excel.") from error
         try:
             hoja = libro.active
-            return list(hoja.iter_rows(values_only=True))
+            filas = []
+            for fila in hoja.iter_rows(values_only=True):
+                filas.append(fila)
+                if len(filas) > MAX_ROWS + 1:
+                    raise ImportFileError(
+                        f"El archivo supera el máximo de {MAX_ROWS} comprobantes por importación."
+                    )
+            return filas
         finally:
             libro.close()
 
