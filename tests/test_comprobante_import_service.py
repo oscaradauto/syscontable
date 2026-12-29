@@ -94,6 +94,17 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.assertEqual(resultado["validos"], 1)
         self.assertEqual(resultado["filas"][0]["datos"]["tipo_comprobante"], "01")
 
+    def test_acepta_campos_opcionales_vacios_y_asume_moneda_pen(self):
+        contenido = crear_csv([
+            ["VENTA", "01", "F001", "100", "", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
+        ])
+        with patch.object(self.service, "_claves_existentes", return_value=set()):
+            resultado = self.service.previsualizar(1, contenido, "ventas.csv")
+
+        self.assertEqual(resultado["validos"], 1)
+        self.assertEqual(resultado["filas"][0]["datos"]["tipo_documento_contraparte"], None)
+        self.assertEqual(resultado["filas"][0]["datos"]["codigo_moneda"], "PEN")
+
     def test_rechaza_archivo_con_columnas_obligatorias_ausentes(self):
         contenido = b"serie,numero\nF001,100\n"
         with self.assertRaises(ImportFileError):
