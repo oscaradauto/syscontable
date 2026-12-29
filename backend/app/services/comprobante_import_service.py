@@ -103,6 +103,10 @@ class ImportFileError(ValueError):
     """El archivo de importación no cumple el formato o los límites permitidos."""
 
 
+class ImportConflictError(ImportFileError):
+    """La base de datos cambió entre la revisión y la confirmación."""
+
+
 class ComprobanteImportService:
     """Valida archivos, detecta duplicados y confirma importaciones de forma atómica."""
 
@@ -431,7 +435,7 @@ class ComprobanteImportService:
             self.db.commit()
         except IntegrityError as error:
             self.db.rollback()
-            raise ImportFileError(
+            raise ImportConflictError(
                 "Los comprobantes cambiaron mientras se confirmaba la importación. "
                 "Vuelve a previsualizar el archivo antes de intentarlo nuevamente."
             ) from error
