@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,10 @@ from backend.app.schemas.comprobante import (
     ComprobanteCreate,
     ComprobanteResponse,
     ComprobanteUpdate,
+)
+from backend.app.services.comprobante_import_service import (
+    ComprobanteImportService,
+    ImportFileError,
 )
 from backend.app.services.comprobante_service import (
     ComprobanteService,
@@ -135,3 +139,45 @@ def eliminar_comprobante(
     except ConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{empresa_id}/comprobantes/importacion/previsualizar",
+    response_model=dict,
+)
+async def previsualizar_importacion_comprobantes(
+    empresa_id: int,
+    archivo: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    contenido = await archivo.read(10 * 1024 * 1024 + 1)
+    await archivo.close()
+    service = ComprobanteImportService(db)
+    try:
+        return service.previsualizar(empresa_id, contenido, archivo.filename or "")
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (ImportFileError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post(
+    "/{empresa_id}/comprobantes/importacion/confirmar",
+    response_model=dict,
+)
+async def confirmar_importacion_comprobantes(
+    empresa_id: int,
+    archivo: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    contenido = await archivo.read(10 * 1024 * 1024 + 1)
+    await archivo.close()
+    service = ComprobanteImportService(db)
+    try:
+        return service.confirmar(empresa_id, contenido, archivo.filename or "")
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ImportFileError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
