@@ -335,7 +335,14 @@ class ComprobanteImportService:
                     Comprobante.numero,
                 ).in_(bloque),
             )
-            existentes.update(tuple(fila) for fila in self.db.execute(statement).all())
+            for fila in self.db.execute(statement).all():
+                tipo_operacion, tipo_comprobante, serie, numero = tuple(fila)
+                existentes.add((
+                    tipo_operacion,
+                    tipo_comprobante,
+                    str(serie).strip().upper(),
+                    str(numero).strip().upper(),
+                ))
         return existentes
 
     def previsualizar(self, empresa_id, contenido, filename):
