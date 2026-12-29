@@ -8,7 +8,8 @@ class SunatConnectionTestInput(BaseModel):
     servicio: Literal["sire", "gre", "consulta_cpe"]
     usuario_sol: SecretStr = Field(min_length=1)
     clave_sol: SecretStr = Field(min_length=1)
-    client_secret: SecretStr = Field(min_length=1)
+    # Opcional para compatibilidad con clientes antiguos; por defecto se usa el cifrado guardado.
+    client_secret: SecretStr | None = Field(default=None, min_length=1)
 
     @field_validator("usuario_sol")
     @classmethod
@@ -25,6 +26,12 @@ class SunatConnectionTestInput(BaseModel):
             raise ValueError("La Clave SOL es obligatoria.")
         return value
 
+    @field_validator("client_secret")
+    @classmethod
+    def validar_client_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().strip():
+            raise ValueError("El Client Secret no debe estar vacío.")
+        return value
 
 
 class SunatConnectionTestResponse(BaseModel):

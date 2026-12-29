@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QTabWidget, QMessageBox
 
 from desktop.app.services.sunat_api_client import SunatApiError
-from desktop.app.views.sunat_config_view import SunatConfigView
+from desktop.app.views.sunat_config_view import SunatConfigView, SECRET_GUARDADO
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.main import SyscontableWindow
 
@@ -30,6 +30,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.api.listar_todas_empresas.return_value = EMPRESAS
         self.api.obtener_configuracion.return_value = {
             "client_id": "client-test", "ambiente": "produccion",
+            "activo": True, "credenciales_configuradas": True,
         }
         self.api.probar_conexion.return_value = {
             "servicio": "sire", "ambiente": "produccion",
@@ -51,8 +52,79 @@ class WorkspaceDesktopTests(unittest.TestCase):
         view.company_combo.setCurrentIndex(view.company_combo.findData(empresa_id))
         view.usuario_sol_input.setText("usuario-prueba")
         view.clave_sol_input.setText("clave-prueba")
-        view.client_secret_input.setText("secreto-prueba")
         view.test_button.click()
+
+    def test_empresa_registrada_solo_solicita_sol_y_no_envia_mascara(self):
+        view = self._connection()
+        self.assertEqual(view.client_id_input.text(), "client-test")
+        self.assertTrue(view.client_id_input.isReadOnly())
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
+        self.assertTrue(view.client_secret_input.isReadOnly())
+        self.assertEqual(view.usuario_sol_input.text(), "")
+        self.assertEqual(view.clave_sol_input.text(), "")
+        self.assertFalse(view.save_button.isEnabled())
+        self._login(view, 7)
+        self.api.probar_conexion.assert_called_once_with(7, "sire", {
+            "usuario_sol": "usuario-prueba", "clave_sol": "clave-prueba"})
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
+        self.assertEqual(view.usuario_sol_input.text(), "")
+        self.assertEqual(view.clave_sol_input.text(), "")
+
+    def test_empresa_nueva_y_cambio_de_empresa_no_reutilizan_datos(self):
+        config = self.api.obtener_configuracion.return_value
+        self.api.obtener_configuracion.side_effect = lambda empresa: config if empresa == 7 else None
+        view = self._connection()
+        view.usuario_sol_input.setText("uno")
+        view.clave_sol_input.setText("clave-uno")
+        view.company_combo.setCurrentIndex(view.company_combo.findData(8))
+        self.assertEqual(view.client_id_input.text(), "")
+        self.assertEqual(view.client_secret_input.text(), "")
+        self.assertEqual(view.usuario_sol_input.text(), "")
+        self.assertEqual(view.clave_sol_input.text(), "")
+        self.assertFalse(view.client_secret_input.isReadOnly())
+        self.assertFalse(view.test_button.isEnabled())
+        self.assertTrue(view.save_button.isEnabled())
+        view.client_id_input.setText("client-nuevo")
+        view.client_secret_input.setText("secreto-nuevo")
+        self.api.guardar_configuracion.return_value = dict(config, client_id="client-nuevo")
+        with patch.object(QMessageBox, "information"):
+            view.save_button.click()
+        self.api.guardar_configuracion.assert_called_once_with(8, {
+            "client_id": "client-nuevo", "client_secret": "secreto-nuevo", "ambiente": "produccion"})
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
+        self.assertTrue(view.client_id_input.isReadOnly())
+        self.assertTrue(view.client_secret_input.isReadOnly())
+        self.assertTrue(view.test_button.isEnabled())
+
+    def test_cambiar_client_secret_requiere_guardar_o_cancelar(self):
+        view = self._connection()
+        view.change_secret_button.click()
+        self.assertFalse(view.client_secret_input.isReadOnly())
+        self.assertEqual(view.client_secret_input.text(), "")
+        self.assertFalse(view.test_button.isEnabled())
+        view.client_secret_input.setText("no-guardar")
+        view.change_secret_button.click()
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
+        self.assertTrue(view.test_button.isEnabled())
+        self.api.guardar_configuracion.assert_not_called()
+        view.change_secret_button.click()
+        view.client_secret_input.setText("rotado")
+        self.api.guardar_configuracion.return_value = self.api.obtener_configuracion.return_value
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+             patch.object(QMessageBox, "information"):
+            view.save_button.click()
+        self.api.guardar_configuracion.assert_called_once_with(7, {
+            "client_id": "client-test", "client_secret": "rotado", "ambiente": "produccion"})
+        self.assertTrue(view.test_button.isEnabled())
+        self.assertTrue(view.client_secret_input.isReadOnly())
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
+
+    def test_configuracion_sin_secret_no_permite_login(self):
+        self.api.obtener_configuracion.return_value["credenciales_configuradas"] = False
+        view = self._connection()
+        self.assertFalse(view.test_button.isEnabled())
+        self.assertTrue(view.save_button.isEnabled())
+        self.assertEqual(view.client_secret_input.text(), "")
 
     def test_empty_list_and_retry(self):
         self.api.listar_empresas.return_value = []
@@ -109,7 +181,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertEqual(importer._company_id(), 7)
         self.assertIn("EMPRESA A", importer.company_label.text())
         self.assertEqual(view.clave_sol_input.text(), "")
-        self.assertEqual(view.client_secret_input.text(), "")
+        self.assertEqual(view.client_secret_input.text(), SECRET_GUARDADO)
         self.assertEqual(view.usuario_sol_input.text(), "")
         # El importador no vuelve a cargar ni permite cambiar la empresa.
         self.assertEqual(self.api.listar_empresas.call_count, 1)

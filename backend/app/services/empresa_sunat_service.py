@@ -51,7 +51,9 @@ class EmpresaSunatService:
                 raise ValueError(
                     "Para crear la configuración debes completar el Client Secret."
                 )
-            config = EmpresaSunat(empresa_id=empresa_id)
+            # Las columnas son NOT NULL en MySQL. Vacío indica que todavía
+            # no se ha autenticado con SOL, no es una credencial persistida.
+            config = EmpresaSunat(empresa_id=empresa_id, usuario_sol_cifrado="", clave_sol_cifrada="")
 
         config.client_id = client_id.strip()
         if usuario_sol and usuario_sol.strip():

@@ -100,7 +100,7 @@ class SunatApiClient:
         servicio: str,
         credenciales: dict | None = None,
     ) -> dict:
-        """Autentica usando secretos guardados; permite reemplazarlos opcionalmente."""
+        """Envía SOL al backend; el Client Secret se recupera allí por empresa."""
         return self._request(
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",

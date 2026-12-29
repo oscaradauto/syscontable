@@ -43,7 +43,7 @@ La API permite guardar una configuración SUNAT independiente por RUC:
 - `GET /api/v1/empresas/{empresa_id}/sunat`
 - `PUT /api/v1/empresas/{empresa_id}/sunat`
 
-El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse.
+El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse. La respuesta pública incluye Client ID y el indicador `credenciales_configuradas`, sin descifrar el Client Secret para el escritorio.
 
 ## Autenticación y prueba de conexión SUNAT
 
@@ -55,7 +55,9 @@ Body para SIRE:
 
 ```json
 {
-  "servicio": "sire"
+  "servicio": "sire",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -63,7 +65,9 @@ Body para GRE:
 
 ```json
 {
-  "servicio": "gre"
+  "servicio": "gre",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -71,7 +75,9 @@ Body para consulta integrada de validez CPE:
 
 ```json
 {
-  "servicio": "consulta_cpe"
+  "servicio": "consulta_cpe",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -103,7 +109,13 @@ En otra terminal, iniciar la aplicación de escritorio:
 
 `python -m desktop.main`
 
-La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE.
+La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y conectar a SIRE.
+
+- Empresa nueva: ingresa Client ID y Client Secret y guarda. Se piden Usuario SOL y Clave SOL únicamente al conectar.
+- Empresa con configuración guardada: Client ID se carga de la BD y Client Secret se representa mediante una máscara fija de solo lectura (no es el valor del secreto). Ingresa solo Usuario SOL y Clave SOL y pulsa **Conectar SUNAT**. El backend descifra el Client Secret de esa empresa durante OAuth; no se envía ni la máscara ni el secreto en la solicitud del escritorio.
+- Para rotar el Client Secret, pulsa **Cambiar** y guarda el reemplazo. Cancela para recuperar el estado guardado. No se autentica mientras haya cambios sin guardar.
+- Tras una autenticación válida se guardan las credenciales SOL cifradas y se invalidan tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. No se modifica el esquema de MySQL; conserva la misma `SECRET_ENCRYPTION_KEY` que se usó para cifrar los datos existentes.
+- Clientes anteriores pueden seguir enviando explícitamente `client_secret` en la prueba de conexión; solo se guarda ese reemplazo después de una autenticación válida.
 
 El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
 
