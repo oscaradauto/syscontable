@@ -118,6 +118,22 @@ class SunatApiClient:
             params={"libro": libro},
         )
 
+    def solicitar_propuesta_sire(self, empresa_id, libro, periodo):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/tickets",
+            timeout=max(self.timeout, 90))
+
+    def consultar_propuesta_sire(self, empresa_id, libro, periodo, ticket):
+        return self._request("GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/tickets/{ticket}",
+            timeout=max(self.timeout, 180))
+
+    def comparar_propuesta_archivo(self, empresa_id, libro, periodo, filename, contenido):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/comparar-archivo",
+            files={"archivo": (Path(filename).name, contenido, "application/octet-stream")},
+            timeout=max(self.timeout, 90))
+
     def consultar_validez_cpe(self, empresa_id: int, datos: dict) -> dict:
         return self._request(
             "POST",

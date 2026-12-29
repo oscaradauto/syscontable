@@ -15,9 +15,10 @@ SUNAT_CPE_API_URL = "https://api.sunat.gob.pe"
 
 
 class SunatApiError(RuntimeError):
-    def __init__(self, message: str, status_code: int = 502):
+    def __init__(self, message: str, status_code: int = 502, error_codes=()):
         super().__init__(message)
         self.status_code = status_code
+        self.error_codes = tuple(error_codes)
 
 
 class SunatApiService:
@@ -124,9 +125,19 @@ class SunatApiService:
                 continue
             if not 200 <= response.status_code < 300:
                 detail = ""
+                codes = []
                 try:
                     body = response.json()
                     detail = body.get("msg") or body.get("message") or ""
+                    errors = body.get("errors", [])
+                    if isinstance(errors, list):
+                        if len(errors) > 20:
+                            codes.append("desconocido")
+                        for entry in errors[:20]:
+                            code = str(entry.get("cod", "")) if isinstance(entry, dict) else ""
+                            codes.append(code if code.isdigit() else "desconocido")
+                        if errors and isinstance(errors[0], dict) and errors[0].get("msg"):
+                            detail = str(errors[0]["msg"])
                 except (ValueError, AttributeError):
                     pass
                 message = "SUNAT rechazó la consulta."
@@ -135,7 +146,7 @@ class SunatApiService:
                 status_code = 400 if response.status_code in (400, 422) else (
                     401 if response.status_code in (401, 403) else 502
                 )
-                raise SunatApiError(message, status_code)
+                raise SunatApiError(message, status_code, codes)
 
             try:
                 result = response.json()

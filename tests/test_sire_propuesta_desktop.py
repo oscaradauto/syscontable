@@ -1,0 +1,112 @@
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QThreadPool
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from backend.app.services.sire_conciliacion_service import comparar, leer_propuesta
+from desktop.app.views.sire_propuesta_view import SirePropuestaDialog, generar_borrador
+from desktop.app.views.sire_periodos_view import SirePeriodosView
+from tests.test_sire_conciliacion_service import PERIODO, RUC, TICKET, local, txt
+
+
+def comparacion():
+    docs = leer_propuesta([txt()+txt(numero="2")], "rvie", PERIODO, RUC)
+    result = comparar(docs, [local(), local("3", id=3)], "rvie", PERIODO)
+    return dict(result, empresa_id=7, libro="rvie", periodo=PERIODO, ruc=RUC)
+
+
+class BorradorTests(unittest.TestCase):
+    def test_tres_estrategias_sin_modificar_comparacion(self):
+        comparison = comparacion()
+        a = generar_borrador(comparison, "ACEPTAR", "archivo")
+        c = generar_borrador(comparison, "COMPLEMENTAR", "archivo")
+        r = generar_borrador(comparison, "REEMPLAZAR", "archivo")
+        self.assertEqual((len(a["conservar_sunat"]), len(a["candidatos_locales"])), (2, 0))
+        self.assertEqual((len(c["conservar_sunat"]), len(c["candidatos_locales"])), (2, 1))
+        self.assertEqual((len(r["conservar_sunat"]), len(r["candidatos_locales"])), (0, 2))
+        self.assertEqual(c["estado"], "BORRADOR_NO_ENVIADO")
+        self.assertEqual(len(comparison["filas"]), 3)
+
+
+class DesktopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.api = Mock()
+        self.api.solicitar_propuesta_sire.return_value = {"ticket": TICKET, "listo": False}
+        self.api.consultar_propuesta_sire.return_value = {"ticket": TICKET, "listo": True,
+                                                          "comparacion": comparacion()}
+        self.view = SirePropuestaDialog(self.api, 7, "rvie", PERIODO, "No presentado")
+        self.view.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        QThreadPool.globalInstance().waitForDone(5000)
+        self.app.processEvents()
+        self.view.close()
+        self.view.deleteLater()
+        self.app.processEvents()
+
+    def esperar(self):
+        for _ in range(100):
+            self.app.processEvents()
+            if not self.view._busy:
+                return
+            QTest.qWait(20)
+        self.fail("Operación no terminó")
+
+    def test_ticket_comparacion_filtro_decision_sin_envio(self):
+        self.assertFalse(self.view.save_button.isEnabled())
+        self.view.request_button.click()
+        self.esperar()
+        self.assertEqual(self.view.ticket.text(), TICKET)
+        self.assertTrue(self.view.check_button.isEnabled())
+        self.view.check_button.click()
+        self.esperar()
+        self.assertEqual(self.view.table.rowCount(), 3)
+        self.view.filter.setCurrentIndex(self.view.filter.findData("SOLO_LOCAL"))
+        self.assertEqual(self.view.table.rowCount(), 1)
+        self.view.decision.setCurrentIndex(self.view.decision.findData("COMPLEMENTAR"))
+        self.assertTrue(self.view.save_button.isEnabled())
+        self.assertIn("candidatos locales: 1", self.view.decision_message.text())
+        self.api.solicitar_propuesta_sire.assert_called_once_with(7,"rvie",PERIODO)
+        self.api.consultar_propuesta_sire.assert_called_once_with(7,"rvie",PERIODO,TICKET)
+        self.assertEqual(len(self.api.method_calls), 2)
+
+    def test_ticket_pendiente_y_comparacion_de_otra_empresa(self):
+        self.view.ticket.setText(TICKET)
+        self.api.consultar_propuesta_sire.return_value = {"ticket": TICKET, "listo": False, "estado": "En proceso"}
+        self.view.check_button.click()
+        self.esperar()
+        self.assertIn("En proceso", self.view.message.text())
+        self.assertFalse(self.view.save_button.isEnabled())
+        self.api.consultar_propuesta_sire.return_value = {"ticket": TICKET, "listo": True,
+                                                         "comparacion": dict(comparacion(), empresa_id=9)}
+        self.view.check_button.click()
+        self.esperar()
+        self.assertIn("no corresponde", self.view.message.text())
+        self.assertEqual(self.view.table.rowCount(), 0)
+
+    def test_periodos_abre_libro_y_mes_seleccionado(self):
+        view = SirePeriodosView(7, self.api)
+        self.api.consultar_periodos_sire.return_value = [{"numEjercicio":"2026","lisPeriodos":[
+            {"perTributario":PERIODO,"codEstado":"03","desEstado":"No Presentado"}
+        ]}]
+        view.sire_button.click()
+        for _ in range(100):
+            self.app.processEvents()
+            if not view.is_busy:
+                break
+            QTest.qWait(20)
+        self.assertTrue(view.propuesta_button.isEnabled())
+        with patch("desktop.app.views.sire_periodos_view.SirePropuestaDialog") as dialog:
+            view.propuesta_button.click()
+            dialog.assert_called_once_with(self.api, 7,"rvie",PERIODO,"No Presentado",view)
+            dialog.return_value.exec.assert_called_once()
+        view.deleteLater()

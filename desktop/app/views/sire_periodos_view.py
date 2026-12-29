@@ -11,6 +11,7 @@ from desktop.app.services.sire_periodos import (
     PRESENTADO, NO_PRESENTADO, OTRO, categoria_estado, normalizar_periodos_sire,
 )
 from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.views.sire_propuesta_view import SirePropuestaDialog
 
 
 COLORES = {PRESENTADO: "#38c995", NO_PRESENTADO: "#f0b966", OTRO: "#aab8c7"}
@@ -156,6 +157,12 @@ class SirePeriodosView(QWidget):
             mh.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         mh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         detail.addWidget(self.month_table, 1)
+        self.propuesta_button = QPushButton("Revisar propuesta del período seleccionado")
+        self.propuesta_button.setEnabled(False)
+        self.propuesta_button.clicked.connect(self._open_propuesta)
+        self.month_table.itemSelectionChanged.connect(self._update_propuesta_button)
+        self.month_table.itemDoubleClicked.connect(self._open_propuesta)
+        detail.addWidget(self.propuesta_button)
         layout.addWidget(self.detail_panel, 1)
 
     @staticmethod
@@ -328,3 +335,22 @@ class SirePeriodosView(QWidget):
             ]
             for columna, item in enumerate(valores):
                 self.month_table.setItem(fila, columna, item)
+        if periodos:
+            self.month_table.selectRow(0)
+        self._update_propuesta_button()
+
+    def _update_propuesta_button(self):
+        row = self.month_table.currentRow()
+        self.propuesta_button.setEnabled(not self._busy and row >= 0 and
+                                        self.month_table.item(row, 0) is not None)
+
+    def _open_propuesta(self, *_):
+        if self._busy:
+            return
+        row = self.month_table.currentRow()
+        cell = self.month_table.item(row, 0) if row >= 0 else None
+        if cell is None:
+            return
+        dialog = SirePropuestaDialog(self.api, self.empresa_id, self.book_combo.currentData(),
+                                    cell.text(), self.month_table.item(row, 3).text(), self)
+        dialog.exec()

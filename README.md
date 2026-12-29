@@ -126,6 +126,57 @@ ausentes en la respuesta. Cambiar de libro requiere una nueva consulta.
 Esta pantalla solo consulta información; no presenta, acepta ni modifica registros
 en SUNAT ni guarda datos en MySQL.
 
+## Revisión de propuesta SIRE contra MySQL
+
+1. En **SIRE · RVIE / RCE**, consulta los períodos, selecciona el ejercicio y
+   el mes y pulsa **Revisar propuesta del período seleccionado**.
+2. Pulsa **Solicitar descarga**. La API solicita la exportación TXT completa
+   (sin filtros) y devuelve el ticket. Pulsa **Consultar ticket y comparar**
+   hasta que SUNAT informe el estado terminado (06). No es necesario solicitar
+   otro ticket si aún se está procesando. También puedes recuperar un ticket
+   de exportación de propuesta del mismo período o abrir el TXT/ZIP original
+   descargado desde SUNAT.
+3. El backend lee los archivos en memoria (sin extraerlos al disco), valida RUC
+   y período, y compara con los comprobantes de la empresa y el libro seleccionados.
+   La tabla distingue coincidencias de los campos comparados, diferencias,
+   exclusivos SUNAT, exclusivos Syscontable y registros que requieren revisión.
+   Usa los filtros, paginación y doble clic para ver el detalle.
+4. Elige **Aceptar**, **Complementar** o **Reemplazar** como decisión de trabajo
+   y guarda el borrador JSON local tras confirmar. El borrador conserva la
+   comparación y los documentos candidatos de cada estrategia; contiene datos
+   contables, por lo que debe guardarse en un lugar seguro. **No es un archivo
+   de carga SUNAT ni ejecuta la decisión en SUNAT**. No registra un preliminar,
+   no presenta libros y no modifica MySQL.
+
+Criterios y límites de esta etapa:
+
+- Se solicita TXT (codTipoArchivo 0). Se admiten ZIP con TXT y TXT plano de
+  propuesta según los campos iniciales de los anexos RVIE 2 y RCE 8.
+  La lectura falla ante estructuras no reconocidas, empresas o períodos distintos.
+  Límites: 20 MB comprimidos/descomprimidos, 20.000 filas SUNAT y 100.000
+  comprobantes locales del libro; no se truncan silenciosamente los resultados.
+- Identidad: tipo, serie y número; en compras incluye el documento del proveedor.
+  Se normalizan ceros iniciales del número. Se compara fecha, contraparte,
+  moneda, base gravada, IGV e importe total. No implica una validación integral
+  tributaria. Los rangos, importes incompletos, descuentos, monedas ajenas a PEN
+  y claves ambiguas requieren revisión manual.
+- El modelo local carece de período tributario explícito: se incluyen los
+  comprobantes emitidos en el mes y los coincidentes por identidad de otros
+  meses. Los exclusivos locales son candidatos, no obligaciones determinadas;
+  verificar especialmente compras emitidas en períodos anteriores y archivos o
+  tickets que se hayan descargado con filtros.
+- La ausencia de registros solo se interpreta como propuesta vacía cuando el
+  servicio oficial la indica expresamente con códigos documentados; no ante
+  archivos inválidos ni otros errores HTTP.
+- Basado en manuales API SIRE Ventas v29 (5.16–5.18) y Compras v29
+  (5.31, 5.32 y 5.34), disponibles en
+  https://cpe.sunat.gob.pe/node/158. Las pruebas HTTP usan respuestas simuladas;
+  validar formatos y estados de los archivos reales antes de habilitar
+  aceptación, complemento o reemplazo efectivos en SUNAT.
+
+Reinicia el backend y el escritorio para cargar las nuevas rutas. No requiere
+migraciones.
+
 ## Importación de comprobantes (Excel y CSV)
 
 En **Conexión SUNAT**, selecciona una empresa activa, autentícate y abre
