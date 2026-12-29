@@ -9,3 +9,5 @@ email-validator
 cryptography
 requests
 httpx
+openpyxl
+python-multipart
