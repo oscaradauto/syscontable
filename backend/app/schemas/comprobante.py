@@ -29,6 +29,7 @@ class ComprobanteBase(BaseModel):
     codigo_moneda: str = Field(default="PEN", min_length=3, max_length=3)
     tipo_cambio: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=14, decimal_places=6)
 
+    # Se permiten importes negativos para notas de crédito y ajustes.
     base_gravada: Decimal = Field(default=Decimal("0.00"), max_digits=14, decimal_places=2)
     base_exonerada: Decimal = Field(default=Decimal("0.00"), max_digits=14, decimal_places=2)
     base_inafecta: Decimal = Field(default=Decimal("0.00"), max_digits=14, decimal_places=2)
@@ -51,11 +52,12 @@ class ComprobanteBase(BaseModel):
             return value
         if not isinstance(value, str):
             raise ValueError("El dato debe ser un texto válido.")
-        return value.strip().upper() if value != value.strip() else value
+        return value.strip()
 
     @field_validator("tipo_operacion")
     @classmethod
     def validar_tipo_operacion(cls, value: str) -> str:
+        value = value.upper()
         if value not in {"VENTA", "COMPRA"}:
             raise ValueError("El tipo de operación debe ser VENTA o COMPRA.")
         return value
@@ -63,13 +65,14 @@ class ComprobanteBase(BaseModel):
     @field_validator("tipo_comprobante", "tipo_comprobante_modificado")
     @classmethod
     def validar_codigo_comprobante(cls, value: str | None) -> str | None:
-        if value is not None and not value.isdigit():
+        if value is not None and (len(value) != 2 or not value.isdigit()):
             raise ValueError("El tipo de comprobante debe contener dos dígitos.")
         return value
 
     @field_validator("codigo_moneda")
     @classmethod
     def validar_moneda(cls, value: str) -> str:
+        value = value.upper()
         if len(value) != 3 or not value.isalpha():
             raise ValueError("El código de moneda debe contener tres letras.")
         return value
@@ -103,10 +106,12 @@ class ComprobanteBase(BaseModel):
         if self.codigo_moneda != "PEN" and self.tipo_cambio is None:
             raise ValueError("El tipo de cambio es obligatorio cuando la moneda no es PEN.")
 
-        if self.tipo_documento_contraparte == "6" and len(self.numero_documento_contraparte) != 11:
-            raise ValueError("El RUC de la contraparte debe tener 11 dígitos.")
-        if self.tipo_documento_contraparte == "1" and len(self.numero_documento_contraparte) != 8:
-            raise ValueError("El DNI de la contraparte debe tener 8 dígitos.")
+        if self.tipo_documento_contraparte == "6":
+            if not self.numero_documento_contraparte.isdigit() or len(self.numero_documento_contraparte) != 11:
+                raise ValueError("El RUC de la contraparte debe tener 11 dígitos.")
+        if self.tipo_documento_contraparte == "1":
+            if not self.numero_documento_contraparte.isdigit() or len(self.numero_documento_contraparte) != 8:
+                raise ValueError("El DNI de la contraparte debe tener 8 dígitos.")
 
         return self
 
@@ -127,7 +132,7 @@ class ComprobanteCreate(ComprobanteBase):
 
 
 class ComprobanteUpdate(ComprobanteBase):
-    """Actualización parcial de los datos contables del comprobante."""
+    """Actualización parcial; las reglas cruzadas se validan al combinar con el registro."""
 
     tipo_operacion: str | None = None
     tipo_comprobante: str | None = None
@@ -147,7 +152,7 @@ class ComprobanteUpdate(ComprobanteBase):
     otros_cargos: Decimal | None = Field(default=None, max_digits=14, decimal_places=2)
 
     @model_validator(mode="after")
-    def exigir_algun_campo(self):
+    def validar_cambios(self):
         if not self.model_fields_set:
             raise ValueError("Debes enviar al menos un campo para actualizar.")
         return self
