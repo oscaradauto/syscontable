@@ -93,6 +93,7 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.assertEqual(resultado["formato"], "XLSX")
         self.assertEqual(resultado["validos"], 1, resultado["filas"])
         self.assertEqual(resultado["filas"][0]["datos"]["tipo_comprobante"], "01")
+        self.assertEqual(resultado["filas"][0]["datos"]["origen"], "EXCEL")
 
     def test_acepta_campos_opcionales_vacios_y_asume_moneda_pen(self):
         contenido = crear_csv([
