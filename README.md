@@ -109,6 +109,23 @@ El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambi
 
 `$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
 
+## Consulta de períodos SIRE (RVIE / RCE)
+
+Con una sesión SUNAT activa, abre **SIRE · RVIE / RCE** en el menú principal.
+Selecciona el Registro de Ventas (RVIE) o el Registro de Compras (RCE) y pulsa
+**Consultar períodos**. El resumen anual muestra los ejercicios del más reciente
+al más antiguo, el estado anual informado por SUNAT y los conteos de períodos
+presentados, no presentados y otros.
+
+Selecciona un ejercicio para consultar los meses que SUNAT informó, con su código
+de período tributario y descripción y código de estado. Puedes filtrar el detalle
+por estado sin volver a llamar a SUNAT. Los conteos se calculan a partir de los
+meses informados y no sustituyen el estado anual original. No se inventan meses
+ausentes en la respuesta. Cambiar de libro requiere una nueva consulta.
+
+Esta pantalla solo consulta información; no presenta, acepta ni modifica registros
+en SUNAT ni guarda datos en MySQL.
+
 ## Importación de comprobantes (Excel y CSV)
 
 En **Conexión SUNAT**, selecciona una empresa activa, autentícate y abre

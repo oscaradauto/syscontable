@@ -1,0 +1,330 @@
+"""Consulta SIRE con resumen anual y detalle mensual, sin modificar SUNAT."""
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from desktop.app.services.sire_periodos import (
+    PRESENTADO, NO_PRESENTADO, OTRO, categoria_estado, normalizar_periodos_sire,
+)
+from desktop.app.services.sunat_api_client import SunatApiError
+
+
+COLORES = {PRESENTADO: "#38c995", NO_PRESENTADO: "#f0b966", OTRO: "#aab8c7"}
+
+
+class _ConsultaSignals(QObject):
+    result = Signal(object)
+    error = Signal(str)
+
+
+class _ConsultaTask(QRunnable):
+    def __init__(self, api, empresa_id, libro):
+        super().__init__()
+        self.api = api
+        self.empresa_id = empresa_id
+        self.libro = libro
+        self.signals = _ConsultaSignals()
+
+    def run(self):
+        try:
+            resultado = self.api.consultar_periodos_sire(self.empresa_id, self.libro)
+            consulta = normalizar_periodos_sire(resultado)
+        except (SunatApiError, ValueError) as error:
+            self.signals.error.emit(str(error))
+        except Exception:
+            self.signals.error.emit("No se pudo completar la consulta de períodos SIRE.")
+        else:
+            self.signals.result.emit(consulta)
+
+
+class SirePeriodosView(QWidget):
+    """Permite elegir el libro y navegar por ejercicios sin nuevas peticiones."""
+
+    busy_changed = Signal(bool)
+
+    def __init__(self, empresa_id, api_client, parent=None):
+        super().__init__(parent)
+        self.empresa_id = empresa_id
+        self.api = api_client
+        self._ejercicios = ()
+        self._libro_resultado = None
+        self._anio_preferido = None
+        self._busy = False
+        self._task = None
+        self._build_ui()
+        self._clear_results()
+
+    @property
+    def is_busy(self):
+        return self._busy
+
+    def _build_ui(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(scroll)
+        page = QWidget()
+        scroll.setWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(14)
+
+        title = QLabel("SIRE · RVIE / RCE")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        subtitle = QLabel("Consulta los registros electrónicos de ventas y compras por ejercicio y período tributario.")
+        subtitle.setWordWrap(True)
+        subtitle.setObjectName("subtitle")
+        layout.addWidget(subtitle)
+
+        controls = QHBoxLayout()
+        self.book_combo = QComboBox()
+        self.book_combo.addItem("RVIE · Registro de Ventas", "rvie")
+        self.book_combo.addItem("RCE · Registro de Compras", "rce")
+        self.book_combo.currentIndexChanged.connect(self._book_changed)
+        controls.addWidget(QLabel("Libro:"))
+        controls.addWidget(self.book_combo, 1)
+        self.sire_button = QPushButton("Consultar períodos")
+        self.sire_button.setObjectName("primary")
+        self.sire_button.clicked.connect(self.consultar)
+        controls.addWidget(self.sire_button)
+        layout.addLayout(controls)
+
+        self.sire_message = QLabel("Selecciona RVIE o RCE para iniciar la consulta.")
+        self.sire_message.setObjectName("muted")
+        self.sire_message.setWordWrap(True)
+        self.sire_message.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.sire_message)
+
+        self.annual_panel = QFrame()
+        self.annual_panel.setObjectName("panel")
+        annual = QVBoxLayout(self.annual_panel)
+        annual.setContentsMargins(14, 12, 14, 12)
+        annual.setSpacing(8)
+        header = QHBoxLayout()
+        header.addWidget(self._heading("Ejercicios"))
+        header.addStretch()
+        hint = QLabel("Selecciona un año para ver el detalle")
+        hint.setObjectName("muted")
+        header.addWidget(hint)
+        annual.addLayout(header)
+        self.sire_table = self._table([
+            "Ejercicio", "Estado anual", "Períodos", "Presentados", "No presentados", "Otros"
+        ])
+        self.sire_table.setMinimumHeight(116)
+        self.sire_table.setMaximumHeight(250)
+        ah = self.sire_table.horizontalHeader()
+        for column in (0, 2, 3, 4, 5):
+            ah.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        ah.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.sire_table.itemSelectionChanged.connect(self._year_changed)
+        annual.addWidget(self.sire_table)
+        layout.addWidget(self.annual_panel)
+
+        self.detail_panel = QFrame()
+        self.detail_panel.setObjectName("panel")
+        detail = QVBoxLayout(self.detail_panel)
+        detail.setContentsMargins(14, 12, 14, 12)
+        detail.setSpacing(8)
+        detail_controls = QHBoxLayout()
+        self.detail_title = self._heading("Detalle mensual")
+        detail_controls.addWidget(self.detail_title)
+        detail_controls.addStretch()
+        self.filter_combo = QComboBox()
+        self.filter_combo.addItem("Todos los estados", None)
+        self.filter_combo.addItem("Presentados", PRESENTADO)
+        self.filter_combo.addItem("No presentados", NO_PRESENTADO)
+        self.filter_combo.addItem("Otros / sin descripción", OTRO)
+        self.filter_combo.currentIndexChanged.connect(self._render_detail)
+        detail_controls.addWidget(self.filter_combo)
+        detail.addLayout(detail_controls)
+        self.detail_summary = QLabel("")
+        self.detail_summary.setObjectName("muted")
+        self.detail_summary.setWordWrap(True)
+        self.detail_summary.setTextFormat(Qt.TextFormat.PlainText)
+        detail.addWidget(self.detail_summary)
+        self.month_table = self._table(["Período", "Mes", "Código de estado", "Estado SUNAT"])
+        self.month_table.setMinimumHeight(164)
+        mh = self.month_table.horizontalHeader()
+        for column in (0, 1, 2):
+            mh.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        mh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        detail.addWidget(self.month_table, 1)
+        layout.addWidget(self.detail_panel, 1)
+
+    @staticmethod
+    def _heading(text):
+        heading = QLabel(text)
+        heading.setStyleSheet("font-weight: 750; font-size: 12pt; background: transparent;")
+        return heading
+
+    @staticmethod
+    def _table(headers):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setAlternatingRowColors(True)
+        table.setStyleSheet("""
+            QTableWidget { alternate-background-color: #202a35; background-color: #1c2530;
+                selection-background-color: #254056; selection-color: #edf2f7; }
+            QTableWidget::item { padding: 3px 8px; }
+            QHeaderView::section { padding: 7px 9px; }
+        """)
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(29)
+        return table
+
+    @staticmethod
+    def _item(value, center=False, categoria=None, bold=False, tooltip=None):
+        item = QTableWidgetItem(str(value))
+        item.setToolTip(tooltip or str(value))
+        if center:
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if categoria:
+            item.setForeground(QColor(COLORES[categoria]))
+        if bold:
+            font = item.font()
+            font.setBold(True)
+            item.setFont(font)
+        return item
+
+    def _selected_year(self):
+        row = self.sire_table.currentRow()
+        return self._ejercicios[row] if 0 <= row < len(self._ejercicios) else None
+
+    def _clear_results(self):
+        self._ejercicios = ()
+        self._libro_resultado = None
+        self.sire_table.blockSignals(True)
+        self.sire_table.setRowCount(0)
+        self.sire_table.clearSelection()
+        self.sire_table.blockSignals(False)
+        self.month_table.setRowCount(0)
+        self.annual_panel.hide()
+        self.detail_panel.hide()
+
+    def _book_changed(self):
+        self._clear_results()
+        self._anio_preferido = None
+        self.sire_message.setText(f"Pulsa Consultar períodos para cargar {self.book_combo.currentText()}.")
+
+    def consultar(self):
+        if self._busy:
+            return
+        libro = self.book_combo.currentData()
+        seleccionado = self._selected_year()
+        self._anio_preferido = seleccionado.anio if seleccionado and libro == self._libro_resultado else None
+        self._clear_results()
+        self._set_busy(True)
+        self.sire_message.setText(f"Consultando {self.book_combo.currentText()} en SUNAT...")
+        self._task = _ConsultaTask(self.api, self.empresa_id, libro)
+        self._task.signals.result.connect(self._show_result)
+        self._task.signals.error.connect(self._show_error)
+        QThreadPool.globalInstance().start(self._task)
+
+    def _set_busy(self, busy):
+        self._busy = busy
+        self.book_combo.setEnabled(not busy)
+        self.sire_button.setEnabled(not busy)
+        self.sire_button.setText("Consultando..." if busy else "Consultar períodos")
+        self.busy_changed.emit(busy)
+
+    @Slot(object)
+    def _show_result(self, consulta):
+        self._task = None
+        self._set_busy(False)
+        self._libro_resultado = self.book_combo.currentData()
+        self._ejercicios = consulta.ejercicios
+        nombre = self.book_combo.currentText()
+        total = sum(len(e.periodos) for e in self._ejercicios)
+        aviso = ""
+        if consulta.omitidos or consulta.repetidos or consulta.conflictos:
+            aviso = (
+                f" Aviso: {consulta.omitidos} entradas no reconocidas, "
+                f"{consulta.repetidos} repetidas y {consulta.conflictos} conflictos de estado."
+            )
+        if not self._ejercicios:
+            self.sire_message.setText(
+                f"No se encontraron ejercicios ni períodos reconocibles para {nombre}." + aviso
+            )
+            return
+        self.sire_message.setText(
+            f"{nombre}: {len(self._ejercicios)} ejercicio(s) y {total} período(s) informados por SUNAT." + aviso
+        )
+        self.sire_table.blockSignals(True)
+        try:
+            self.sire_table.setRowCount(len(self._ejercicios))
+            for fila, ejercicio in enumerate(self._ejercicios):
+                anual = ejercicio.estado or "No informado"
+                valores = [
+                    self._item(ejercicio.anio, center=True, bold=True),
+                    self._item(anual, categoria=categoria_estado(anual)),
+                    self._item(len(ejercicio.periodos), center=True),
+                    self._item(ejercicio.cantidad(PRESENTADO), center=True, categoria=PRESENTADO),
+                    self._item(ejercicio.cantidad(NO_PRESENTADO), center=True, categoria=NO_PRESENTADO),
+                    self._item(ejercicio.cantidad(OTRO), center=True),
+                ]
+                for columna, item in enumerate(valores):
+                    self.sire_table.setItem(fila, columna, item)
+        finally:
+            self.sire_table.blockSignals(False)
+        self.sire_table.setFixedHeight(min(250, max(116, 40 + len(self._ejercicios) * 29)))
+        self.annual_panel.show()
+        self.detail_panel.show()
+        index = next((i for i, e in enumerate(self._ejercicios) if e.anio == self._anio_preferido), 0)
+        self.sire_table.setCurrentCell(index, 0)
+        self.sire_table.selectRow(index)
+        self._year_changed()
+
+    @Slot(str)
+    def _show_error(self, message):
+        self._task = None
+        self._clear_results()
+        self._set_busy(False)
+        self.sire_message.setText(f"No se pudo consultar SIRE: {message}")
+
+    def _year_changed(self):
+        self.filter_combo.blockSignals(True)
+        self.filter_combo.setCurrentIndex(0)
+        self.filter_combo.blockSignals(False)
+        self._render_detail()
+
+    def _render_detail(self):
+        ejercicio = self._selected_year()
+        self.month_table.setRowCount(0)
+        if ejercicio is None:
+            self.detail_title.setText("Detalle mensual")
+            self.detail_summary.setText("Selecciona un ejercicio.")
+            self.filter_combo.setEnabled(False)
+            return
+        self.detail_title.setText(f"Detalle mensual de {ejercicio.anio}")
+        self.filter_combo.setEnabled(bool(ejercicio.periodos))
+        categoria = self.filter_combo.currentData()
+        periodos = [p for p in ejercicio.periodos if categoria is None or p.categoria == categoria]
+        if not ejercicio.periodos:
+            self.detail_summary.setText("SUNAT no informó períodos para este ejercicio.")
+        else:
+            self.detail_summary.setText(
+                f"Mostrando {len(periodos)} de {len(ejercicio.periodos)} períodos informados. "
+                f"{ejercicio.cantidad(PRESENTADO)} presentados · "
+                f"{ejercicio.cantidad(NO_PRESENTADO)} no presentados · "
+                f"{ejercicio.cantidad(OTRO)} otros."
+            )
+        self.month_table.setRowCount(len(periodos))
+        for fila, periodo in enumerate(periodos):
+            valores = [
+                self._item(periodo.codigo, center=True, bold=True),
+                self._item(periodo.mes),
+                self._item(periodo.codigo_estado or "—", center=True),
+                self._item(periodo.estado, categoria=periodo.categoria, tooltip=periodo.observacion or None),
+            ]
+            for columna, item in enumerate(valores):
+                self.month_table.setItem(fila, columna, item)
