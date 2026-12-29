@@ -1,4 +1,5 @@
 import unittest
+from base64 import b64decode
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -112,6 +113,49 @@ class DescargaTests(unittest.TestCase):
             self.assertTrue(self.svc._request_json.call_args.args[3].endswith(endpoint))
             self.assertEqual(self.svc._request_json.call_args.kwargs["params"]["codTipoArchivo"], "0")
         self.assertEqual(self.svc._request_json.call_args.kwargs["params"]["codOrigenEnvio"], "2")
+
+    def test_rvie_ruta_alternativa_solo_ante_404_real(self):
+        for status in (400, 401, 403, 422, 500):
+            self.svc._request_json.reset_mock()
+            self.svc._request_json.side_effect = SunatApiError("Error", upstream_status=status)
+            with self.assertRaises(SunatApiError):
+                self.svc.solicitar(7, "rvie", PERIODO)
+            self.assertEqual(self.svc._request_json.call_count, 1)
+        self.svc._request_json.reset_mock()
+        self.svc._request_json.side_effect = [SunatApiError("HTTP 404", upstream_status=404),
+                                             {"numTicket": TICKET}]
+        self.assertEqual(self.svc.solicitar(7, "rvie", PERIODO)["ticket"], TICKET)
+        self.assertTrue(self.svc._request_json.call_args_list[0].args[3].endswith("/exportarpropuesta"))
+        self.assertTrue(self.svc._request_json.call_args_list[1].args[3].endswith("/exportapropuesta"))
+        self.svc._request_json.reset_mock()
+        self.svc._request_json.side_effect = SunatApiError("HTTP 404", upstream_status=404)
+        with self.assertRaises(SunatApiError):
+            self.svc.solicitar(7, "rce", PERIODO)
+        self.assertEqual(self.svc._request_json.call_count, 1)
+
+    def test_libro_presentado_rvie_proceso_23_no_parsea_propuesta(self):
+        self.svc._request_json.return_value = {"numTicket": TICKET}
+        result = self.svc.solicitar_registro_rvie(7, PERIODO)
+        self.assertEqual(result["ticket"], TICKET)
+        args, kwargs = self.svc._request_json.call_args
+        self.assertTrue(args[3].endswith("/gestionlibro/web/registroslibros/descarga"))
+        self.assertEqual(kwargs["params"], {"perTributario": PERIODO, "codOrigenEnvio": "2",
+            "codTipoArchivo": "0", "codProceso": "23", "codLibro": "140000"})
+        body = zip_txt(b"formato de libro distinto de la propuesta")
+        self.svc._request_binary = Mock(return_value=body)
+        self.svc._request_json.return_value = self.record(proceso="10")
+        with self.assertRaises(SunatApiError):
+            self.svc.consultar_registro_rvie(7, PERIODO, TICKET)
+        self.svc._request_binary.assert_not_called()
+        self.svc._request_json.return_value = self.record(proceso="23")
+        result = self.svc.consultar_registro_rvie(7, PERIODO, TICKET)
+        self.assertTrue(result["listo"])
+        self.assertEqual(result["empresa_id"], 7)
+        self.assertEqual(b64decode(result["archivo_b64"]), body)
+        self.assertEqual(self.svc._request_binary.call_args.args[3]["codProceso"], "23")
+        self.assertNotIn("comparacion", result)
+        self.db.scalars.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def record(self, estado="06", proceso="10", **kwargs):
         return {"registros": [dict({"numTicket": TICKET, "perTributario": PERIODO,

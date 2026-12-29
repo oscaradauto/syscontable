@@ -48,3 +48,13 @@ def comparar_archivo(empresa_id: int, libro: Libro, periodo: str,
                          empresa_id, libro, periodo, contenido)
     finally:
         archivo.file.close()
+
+
+@router.post("/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets")
+def solicitar_registro(empresa_id: int, periodo: str, db: Session = Depends(get_db)):
+    return _ejecutar(SireConciliacionService(db).solicitar_registro_rvie, empresa_id, periodo)
+
+
+@router.get("/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets/{ticket}")
+def consultar_registro(empresa_id: int, periodo: str, ticket: str, db: Session = Depends(get_db)):
+    return _ejecutar(SireConciliacionService(db).consultar_registro_rvie, empresa_id, periodo, ticket)

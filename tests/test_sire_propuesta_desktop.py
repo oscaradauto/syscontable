@@ -1,4 +1,5 @@
 import os
+from base64 import b64encode
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,9 +9,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from backend.app.services.sire_conciliacion_service import comparar, leer_propuesta
-from desktop.app.views.sire_propuesta_view import SirePropuestaDialog, generar_borrador
+from desktop.app.views.sire_propuesta_view import SirePropuestaDialog, SireRegistroDialog, generar_borrador
 from desktop.app.views.sire_periodos_view import SirePeriodosView
-from tests.test_sire_conciliacion_service import PERIODO, RUC, TICKET, local, txt
+from tests.test_sire_conciliacion_service import PERIODO, RUC, TICKET, local, txt, zip_txt
 
 
 def comparacion():
@@ -110,3 +111,40 @@ class DesktopTests(unittest.TestCase):
             dialog.assert_called_once_with(self.api, 7,"rvie",PERIODO,"No Presentado",view)
             dialog.return_value.exec.assert_called_once()
         view.deleteLater()
+
+    def test_periodo_presentado_abre_registro_y_no_propuesta(self):
+        view = SirePeriodosView(7, self.api)
+        self.api.consultar_periodos_sire.return_value = [{"numEjercicio":"2026","lisPeriodos":[
+            {"perTributario":PERIODO,"codEstado":"01","desEstado":"Presentado"}
+        ]}]
+        view.sire_button.click()
+        for _ in range(100):
+            self.app.processEvents()
+            if not view.is_busy:
+                break
+            QTest.qWait(20)
+        self.assertEqual(view.propuesta_button.text(), "Consultar registro presentado")
+        with patch("desktop.app.views.sire_periodos_view.SireRegistroDialog") as registro, \
+                patch("desktop.app.views.sire_periodos_view.SirePropuestaDialog") as propuesta:
+            view.propuesta_button.click()
+            registro.assert_called_once_with(self.api, 7,"rvie",PERIODO,view)
+            propuesta.assert_not_called()
+        view.deleteLater()
+
+    def test_descarga_presentada_se_comporta_como_solo_lectura(self):
+        self.view.close()
+        self.view = SireRegistroDialog(self.api, 7, "rvie", PERIODO)
+        self.api.solicitar_registro_rvie.return_value = {"ticket": TICKET, "listo": False}
+        self.api.consultar_registro_rvie.return_value = {"ticket": TICKET, "listo": True,
+            "empresa_id": 7, "periodo": PERIODO, "archivo_b64": b64encode(zip_txt(b"registro")).decode()}
+        self.view.request_button.click()
+        self.esperar()
+        self.assertEqual(self.view.ticket.text(), TICKET)
+        self.view.check_button.click()
+        self.esperar()
+        self.assertTrue(self.view.save_button.isEnabled())
+        self.assertFalse(hasattr(self.view, "decision"))
+        self.api.solicitar_propuesta_sire.assert_not_called()
+        self.api.consultar_propuesta_sire.assert_not_called()
+        self.view.ticket.setText("202603080000085")
+        self.assertFalse(self.view.save_button.isEnabled())

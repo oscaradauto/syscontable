@@ -4,6 +4,7 @@ Los TXT siguen los campos iniciales de los anexos 2 (RVIE) y 8 (RCE).
 No se consideran importes de moneda extranjera, rangos ni coincidencias
 ambiguas como conciliados automáticamente.
 """
+from base64 import b64encode
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -250,7 +251,7 @@ def comparar(propuesta, locales, libro, periodo):
 
 
 class SireConciliacionService(SunatApiService):
-    """Genera una solicitud de exportación y recupera solo su ticket de propuesta."""
+    """Exporta propuestas o el reporte RVIE con tickets separados, sin registrar libros."""
 
     def solicitar(self, empresa_id, libro, periodo):
         empresa = self._obtener_empresa_activa(empresa_id)
@@ -261,8 +262,17 @@ class SireConciliacionService(SunatApiService):
         if libro == "rce":
             params["codOrigenEnvio"] = "2"
         try:
-            result = self._request_json(empresa_id, "sire", "GET",
-                f"{BASE}/{libro}/propuesta/web/propuesta/{periodo}/{endpoint}", token, params=params)
+            try:
+                result = self._request_json(empresa_id, "sire", "GET",
+                    f"{BASE}/{libro}/propuesta/web/propuesta/{periodo}/{endpoint}", token, params=params)
+            except SunatApiError as error:
+                # RVIE v29 documenta exportarpropuesta; v27 documenta
+                # exportapropuesta. Solo probar la variante ante un 404 real,
+                # nunca ante errores de permiso, validación o servidor.
+                if libro != "rvie" or error.upstream_status != 404:
+                    raise
+                result = self._request_json(empresa_id, "sire", "GET",
+                    f"{BASE}/rvie/propuesta/web/propuesta/{periodo}/exportapropuesta", token, params=params)
         except SunatApiError as exc:
             # Solo los códigos documentados para ausencia de registros, sin otros
             # errores de validación, permiten comparar una propuesta vacía.
@@ -272,6 +282,10 @@ class SireConciliacionService(SunatApiService):
                 return {"ticket": None, "estado": "SUNAT informó que no existen documentos",
                         "listo": True, "comparacion": self._comparar_docs(empresa, libro, periodo, [])}
             raise
+        return self._ticket_solicitado(result)
+
+    @staticmethod
+    def _ticket_solicitado(result):
         try:
             ticket = validar_ticket(str(result["numTicket"]))
         except (KeyError, TypeError, ValueError) as exc:
@@ -280,6 +294,41 @@ class SireConciliacionService(SunatApiService):
 
     def consultar(self, empresa_id, libro, periodo, ticket):
         empresa = self._obtener_empresa_activa(empresa_id)
+        estado, archivos = self._consultar_archivos(empresa_id, libro, periodo, ticket, "10")
+        if archivos is None:
+            return estado
+        return dict(estado, comparacion=self._comparar(empresa, libro, periodo, archivos))
+
+    def solicitar_registro_rvie(self, empresa_id, periodo):
+        # Manual RVIE v29, 5.27: descarga del libro por período (proceso 23).
+        self._obtener_empresa_activa(empresa_id)
+        validar_periodo(periodo)
+        token = self.oauth.obtener_token(empresa_id, "sire").access_token
+        result = self._request_json(empresa_id, "sire", "GET",
+            f"{BASE}/rvierce/gestionlibro/web/registroslibros/descarga", token,
+            params={"perTributario": periodo, "codOrigenEnvio": "2",
+                    "codTipoArchivo": "0", "codProceso": "23", "codLibro": LIBROS["rvie"]})
+        return self._ticket_solicitado(result)
+
+    def consultar_registro_rvie(self, empresa_id, periodo, ticket):
+        self._obtener_empresa_activa(empresa_id)
+        estado, archivos = self._consultar_archivos(empresa_id, "rvie", periodo, ticket, "23")
+        if archivos is None:
+            return estado
+        # No interpretar el formato de libro presentado como propuesta.
+        # Entregar el ZIP original, o agrupar partes ZIP sin extraerlas.
+        if len(archivos) == 1:
+            contenido = archivos[0]
+        else:
+            buffer = BytesIO()
+            with ZipFile(buffer, "w") as z:
+                for i, archivo in enumerate(archivos, 1):
+                    z.writestr(f"parte_{i:03d}.zip", archivo)
+            contenido = buffer.getvalue()
+        return dict(estado, archivo_b64=b64encode(contenido).decode("ascii"),
+                    partes=len(archivos), empresa_id=empresa_id, periodo=periodo)
+
+    def _consultar_archivos(self, empresa_id, libro, periodo, ticket, proceso):
         validar_periodo(periodo)
         validar_ticket(ticket)
         token = self.oauth.obtener_token(empresa_id, "sire").access_token
@@ -291,17 +340,17 @@ class SireConciliacionService(SunatApiService):
         matches = [r for r in result["registros"] if isinstance(r, dict)
                    and str(r.get("numTicket")) == ticket and str(r.get("perTributario")) == periodo]
         if not matches:
-            return {"ticket": ticket, "estado": "Todavía no disponible para este período", "listo": False}
-        if len(matches) != 1 or str(matches[0].get("codProceso")) != "10":
-            raise SunatApiError("El ticket no corresponde a una exportación de propuesta de este período.", 400)
+            return {"ticket": ticket, "estado": "Todavía no disponible para este período", "listo": False}, None
+        if len(matches) != 1 or str(matches[0].get("codProceso")) != proceso:
+            raise SunatApiError("El ticket no corresponde al tipo de descarga solicitado para este período.", 400)
         record = matches[0]
         codigo = str(record.get("codEstadoProceso") or "").zfill(2)
         estado = str(record.get("desEstadoProceso") or codigo or "Sin estado")
         if codigo != "06":
-            return {"ticket": ticket, "estado": estado, "codigo": codigo, "listo": False}
+            return {"ticket": ticket, "estado": estado, "codigo": codigo, "listo": False}, None
         reportes = record.get("archivoReporte")
         if not isinstance(reportes, list) or not reportes or len(reportes) > 100:
-            raise SunatApiError("El ticket terminó pero no contiene archivos de propuesta reconocibles.")
+            raise SunatApiError("El ticket terminó pero no contiene archivos de reporte reconocibles.")
         archivos, nombres, total = [], set(), 0
         for reporte in reportes:
             if not isinstance(reporte, dict):
@@ -313,17 +362,16 @@ class SireConciliacionService(SunatApiService):
             tipo = reporte.get("codTipoArchivoReporte", reporte.get("codTipoAchivoReporte"))
             params = {"nomArchivoReporte": nombre, "codTipoArchivoReporte": "null" if tipo is None else str(tipo),
                       "codLibro": LIBROS[libro], "perTributario": periodo,
-                      "codProceso": "10", "numTicket": ticket}
+                      "codProceso": proceso, "numTicket": ticket}
             contenido = self._request_binary(empresa_id, f"{MASIVO}/archivoreporte", token,
                                               params, MAX_ARCHIVO - total)
             archivos.append(contenido)
             total += len(contenido)
-        comparacion = self._comparar(empresa, libro, periodo, archivos)
-        return {"ticket": ticket, "estado": estado, "listo": True, "comparacion": comparacion}
+        return {"ticket": ticket, "estado": estado, "listo": True}, archivos
 
     def _request_binary(self, empresa_id, url, token, params, limite):
         if limite <= 0:
-            raise ValueError("La propuesta supera 20 MB.")
+            raise ValueError("La descarga supera 20 MB.")
         for intento in range(2):
             if intento:
                 token = self.oauth.obtener_token(empresa_id, "sire", force_refresh=True).access_token

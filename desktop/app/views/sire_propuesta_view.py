@@ -1,5 +1,8 @@
 """Ventana de revisión SIRE. Las decisiones se exportan como borradores locales."""
 import json
+from base64 import b64decode
+from io import BytesIO
+from zipfile import is_zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,7 +70,7 @@ class _Task(QRunnable):
         except (SunatApiError, OSError, ValueError) as exc:
             self.signals.error.emit(str(exc))
         except Exception:
-            self.signals.error.emit("No fue posible completar la operación de propuesta SIRE.")
+            self.signals.error.emit("No fue posible completar la operación SIRE.")
         else:
             self.signals.result.emit(result)
 
@@ -428,3 +431,155 @@ class SirePropuestaDialog(QDialog):
             QMessageBox.warning(self, "Borrador local", f"No se pudo guardar: {exc}")
             return
         self.message.setText("Borrador guardado localmente. No se envió ninguna decisión a SUNAT.")
+
+class SireRegistroDialog(QDialog):
+    """La descarga del libro presentado es independiente de la propuesta."""
+
+    def __init__(self, api, empresa_id, libro, periodo, parent=None):
+        super().__init__(parent)
+        self.api, self.empresa_id, self.libro, self.periodo = api, empresa_id, libro, periodo
+        self._busy = False
+        self._task = None
+        self._archivo = None
+        self.setWindowTitle(f"Registro presentado {libro.upper()} · {periodo}")
+        self.resize(780, 270)
+        layout = QVBoxLayout(self)
+        title = QLabel(f"Registro presentado {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        note = QLabel("SUNAT informa que este período ya está presentado. No corresponde preparar una nueva decisión de aceptación, complemento o reemplazo de la propuesta.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.message = QLabel("Solicita el archivo del registro presentado. La consulta no modifica SUNAT ni MySQL."
+                              if libro == "rvie" else
+                              "Por ahora, descarga el registro RCE presentado desde el portal SIRE. "
+                              "La consulta automática del registro RCE necesita validar el servicio de descarga; no se utilizará el endpoint de propuesta.")
+        self.message.setWordWrap(True)
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        if libro == "rvie":
+            controls = QHBoxLayout()
+            self.request_button = QPushButton("Solicitar registro RVIE")
+            self.request_button.setObjectName("primary")
+            self.request_button.clicked.connect(self._request_ticket)
+            controls.addWidget(self.request_button)
+            self.ticket = QLineEdit()
+            self.ticket.setPlaceholderText("Ticket del registro")
+            self.ticket.setMaxLength(20)
+            self.ticket.textChanged.connect(self._ticket_edited)
+            controls.addWidget(self.ticket, 1)
+            self.check_button = QPushButton("Consultar ticket")
+            self.check_button.clicked.connect(self._consult_ticket)
+            controls.addWidget(self.check_button)
+            self.save_button = QPushButton("Guardar ZIP")
+            self.save_button.clicked.connect(self._save)
+            controls.addWidget(self.save_button)
+            layout.addLayout(controls)
+        layout.addWidget(self.message)
+        layout.addStretch()
+        self.close_button = QPushButton("Cerrar")
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.close_button)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+        self._buttons()
+
+    def _buttons(self, *_):
+        self.close_button.setEnabled(not self._busy)
+        if self.libro != "rvie":
+            return
+        self.request_button.setEnabled(not self._busy)
+        self.ticket.setEnabled(not self._busy)
+        self.check_button.setEnabled(not self._busy and self.ticket.text().strip().isascii()
+                                     and self.ticket.text().strip().isdigit()
+                                     and 10 <= len(self.ticket.text().strip()) <= 20)
+        self.save_button.setEnabled(not self._busy and self._archivo is not None)
+
+    def _ticket_edited(self, *_):
+        self._archivo = None
+        self._buttons()
+
+    def reject(self):
+        if not self._busy:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self._busy:
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+    def _start(self, fn, args, callback, message):
+        if self._busy:
+            return
+        self._archivo = None
+        self._busy = True
+        self.message.setText(message)
+        self._buttons()
+        self._task = _Task(fn, args)
+        self._task.signals.result.connect(callback)
+        self._task.signals.error.connect(self._error)
+        QThreadPool.globalInstance().start(self._task)
+
+    def _finish(self):
+        self._task = None
+        self._busy = False
+        self._buttons()
+
+    def _error(self, message):
+        self._finish()
+        self.message.setText(f"No se pudo completar la descarga del registro: {message}")
+
+    def _request_ticket(self):
+        self.ticket.clear()
+        self._start(self.api.solicitar_registro_rvie, (self.empresa_id, self.periodo),
+                    self._ticket_created, "Solicitando el registro presentado a SUNAT...")
+
+    def _ticket_created(self, result):
+        self._finish()
+        ticket = str(result.get("ticket", "")) if isinstance(result, dict) else ""
+        if not (ticket.isascii() and ticket.isdigit() and 10 <= len(ticket) <= 20):
+            self.message.setText("SUNAT no devolvió un ticket reconocible.")
+            return
+        self.ticket.setText(ticket)
+        self.message.setText(f"Ticket {ticket} generado. Pulsa Consultar ticket para verificar si está listo.")
+
+    def _consult_ticket(self):
+        self._start(self.api.consultar_registro_rvie, (self.empresa_id, self.periodo, self.ticket.text().strip()),
+                    self._ticket_result, "Consultando ticket del registro presentado...")
+
+    def _ticket_result(self, result):
+        self._finish()
+        if not isinstance(result, dict) or result.get("ticket") != self.ticket.text().strip():
+            self.message.setText("Respuesta de ticket no reconocida.")
+            return
+        if result.get("listo") is not True:
+            self.message.setText(f"Ticket {result['ticket']}: {result.get('estado', 'sin estado')}. Consulta nuevamente sin generar otro ticket.")
+            return
+        if result.get("empresa_id") != self.empresa_id or result.get("periodo") != self.periodo:
+            self.message.setText("El archivo no corresponde a la empresa o al período seleccionado.")
+            return
+        try:
+            data = b64decode(result["archivo_b64"], validate=True)
+            if not is_zipfile(BytesIO(data)):
+                raise ValueError("ZIP no válido")
+        except (KeyError, ValueError, TypeError):
+            self.message.setText("SUNAT no devolvió un archivo ZIP reconocible.")
+            return
+        self._archivo = data
+        self.message.setText("Registro listo. Guarda el ZIP en tu equipo. "
+                             "No se ha interpretado como propuesta ni se ha comparado con MySQL.")
+        self._buttons()
+
+    def _save(self):
+        if self._archivo is None or self._busy:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar registro RVIE presentado",
+            f"RVIE_{self.periodo}_{self.ticket.text().strip()}.zip", "ZIP (*.zip)")
+        if not path:
+            return
+        try:
+            Path(path).write_bytes(self._archivo)
+        except OSError as exc:
+            QMessageBox.warning(self, "Descarga del registro", f"No se pudo guardar: {exc}")
+            return
+        self.message.setText("ZIP guardado en tu equipo. Sin cambios en SUNAT ni MySQL.")

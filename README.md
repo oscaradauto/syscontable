@@ -129,7 +129,7 @@ en SUNAT ni guarda datos en MySQL.
 ## Revisión de propuesta SIRE contra MySQL
 
 1. En **SIRE · RVIE / RCE**, consulta los períodos, selecciona el ejercicio y
-   el mes y pulsa **Revisar propuesta del período seleccionado**.
+   un mes **No Presentado** y pulsa **Revisar propuesta del período seleccionado**.
 2. Pulsa **Solicitar descarga**. La API solicita la exportación TXT completa
    (sin filtros) y devuelve el ticket. Pulsa **Consultar ticket y comparar**
    hasta que SUNAT informe el estado terminado (06). No es necesario solicitar
@@ -252,3 +252,18 @@ En Windows, instala Inno Setup 6 y ejecuta el script scripts/build-windows.ps1 d
 Después de integrar los cambios en main, crea y publica un tag con formato vX.Y.Z. GitHub Actions comprobará que el commit pertenece a main, compilará los ejecutables, generará el instalador y publicará el instalador junto con su checksum SHA-256.
 
 La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en el archivo .env local. El instalador no incluye credenciales ni crea un servidor MySQL.
+
+### Períodos presentados y diagnóstico de descarga
+
+- Si el período está **Presentado**, la pantalla ofrece **Consultar registro
+  presentado** en lugar de revisar la propuesta. Para RVIE, el flujo solicita
+  el reporte por período (manual RVIE v29, sección 5.27, proceso 23), consulta
+  su ticket y permite guardar el ZIP. No se compara el libro presentado como
+  si fuera una propuesta ni se modifica SUNAT o MySQL.
+- La descarga automática del registro RCE presentado sigue pendiente de
+  validar el endpoint específico; se indica consultar el portal SIRE.
+- Para RVIE pendiente, se utiliza la ruta de exportación de propuesta del
+  manual v29; solo ante un HTTP 404 de SUNAT se intenta la variante del
+  manual v27. No hay reintento de ruta ante permisos o validaciones.
+- Los rechazos muestran el HTTP original y los códigos de SUNAT disponibles.
+  No se devuelve el cuerpo bruto ni el token de autenticación.
