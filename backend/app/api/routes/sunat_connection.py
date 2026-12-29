@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
+from backend.app.core.secret_encryption import SecretEncryptionError
 from backend.app.schemas.sunat_connection import (
     SunatCpeValidationInput,
     SunatConnectionTestInput,
@@ -35,11 +36,11 @@ def probar_conexion_sunat(
         config = config_service.obtener(empresa_id)
 
         # El Client ID se obtiene de la configuración de la empresa.
-        # Usuario SOL, Clave SOL y Client Secret se ingresan al conectar.
+        # Al conectar, el usuario solo ingresa SOL; el secreto se descifra en el backend.
         oauth_service = SunatOAuthService(db)
         usuario_sol = datos.usuario_sol.get_secret_value()
         clave_sol = datos.clave_sol.get_secret_value()
-        client_secret = datos.client_secret.get_secret_value()
+        client_secret = datos.client_secret.get_secret_value() if datos.client_secret is not None else None
         token = oauth_service.probar_credenciales(
             empresa_id=empresa_id,
             servicio=datos.servicio,
@@ -58,6 +59,8 @@ def probar_conexion_sunat(
             ambiente=config.ambiente,
         )
 
+        oauth_service.invalidar_tokens_empresa(empresa_id)
+
         return SunatConnectionTestResponse(
             estado="conectado",
             servicio=datos.servicio,
@@ -71,7 +74,7 @@ def probar_conexion_sunat(
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except ValueError as error:
+    except (ValueError, SecretEncryptionError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except SunatOAuthError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error

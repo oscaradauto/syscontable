@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     API_HOST: str = "127.0.0.1"
     API_PORT: int = 8000
 
+    # Compatibilidad con .env anteriores. Esta rama bloquea los envíos
+    # independientemente de estas banderas.
+    SIRE_ENVIO_HABILITADO: bool = False
+    SIRE_CARGA_HABILITADA: bool = False
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",

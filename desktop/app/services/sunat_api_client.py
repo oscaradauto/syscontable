@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 
 import requests
 
@@ -27,13 +29,14 @@ class SunatApiClient:
         path: str,
         *,
         allow_not_found: bool = False,
+        timeout: int | None = None,
         **kwargs,
     ):
         try:
             response = self.session.request(
                 method,
                 f"{self.base_url}{path}",
-                timeout=self.timeout,
+                timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
         except requests.RequestException as error:
@@ -97,7 +100,7 @@ class SunatApiClient:
         servicio: str,
         credenciales: dict | None = None,
     ) -> dict:
-        """Autentica usando secretos guardados; permite reemplazarlos opcionalmente."""
+        """Envía SOL al backend; el Client Secret se recupera allí por empresa."""
         return self._request(
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/probar-conexion",
@@ -114,6 +117,82 @@ class SunatApiClient:
             f"/api/v1/empresas/{empresa_id}/sunat/sire/periodos",
             params={"libro": libro},
         )
+
+    def solicitar_propuesta_sire(self, empresa_id, libro, periodo):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/tickets",
+            timeout=max(self.timeout, 90))
+
+    def consultar_propuesta_sire(self, empresa_id, libro, periodo, ticket):
+        return self._request("GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/tickets/{ticket}",
+            timeout=max(self.timeout, 180))
+
+    def solicitar_registro_rvie(self, empresa_id, periodo):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets",
+            timeout=max(self.timeout, 90))
+
+    def consultar_registro_rvie(self, empresa_id, periodo, ticket):
+        return self._request("GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rvie/{periodo}/registro/tickets/{ticket}",
+            timeout=max(self.timeout, 180))
+
+    def solicitar_registro_rce(self, empresa_id, periodo, moneda="PEN"):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets",
+            params={"moneda": moneda}, timeout=max(self.timeout, 90))
+
+    def consultar_registro_rce(self, empresa_id, periodo, ticket):
+        return self._request("GET",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/rce/{periodo}/registro/tickets/{ticket}",
+            timeout=max(self.timeout, 180))
+
+    def asignar_periodo_comprobante(self, empresa_id, comprobante_id, periodo):
+        return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",
+                             json={"periodo_tributario": periodo})
+
+    def preparar_operacion_sire(self, empresa_id, libro, periodo, accion, correlativo=1):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones",
+                             json={"accion": accion, "correlativo": correlativo}, timeout=max(self.timeout, 90))
+
+    def listar_operaciones_sire(self, empresa_id, libro, periodo):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones")
+
+    def revisar_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/revisar",
+                             timeout=max(self.timeout, 90))
+
+    def ejecutar_operacion_sire(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella, huella_archivo=None):
+        raise SunatApiError("Envíos bloqueados en esta rama. Solo consulta y preparación local SIRE.")
+
+    def guardar_datos_sire(self, empresa_id, comprobante_id, datos):
+        return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",
+                             json={"datos_sire": datos})
+
+    def descargar_archivo_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/archivo",
+                             timeout=max(self.timeout, 180))
+
+    def descargar_reporte_sire(self, empresa_id, libro, periodo, operacion_id, indice):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/reportes/{indice}",
+                             timeout=max(self.timeout, 180))
+
+    def seguimiento_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/seguimiento",
+                             timeout=max(self.timeout, 90))
+
+    def eventos_operacion_sire(self, empresa_id, libro, periodo, operacion_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/eventos")
+
+    def obtener_empresa(self, empresa_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}")
+
+    def comparar_propuesta_archivo(self, empresa_id, libro, periodo, filename, contenido):
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/comparar-archivo",
+            files={"archivo": (Path(filename).name, contenido, "application/octet-stream")},
+            timeout=max(self.timeout, 90))
 
     def consultar_validez_cpe(self, empresa_id: int, datos: dict) -> dict:
         return self._request(
@@ -155,4 +234,40 @@ class SunatApiClient:
         return self._request(
             "PATCH",
             f"/api/v1/empresas/{empresa_id}/activar",
+        )
+
+
+    def previsualizar_importacion(
+        self, empresa_id: int, filename: str, contenido: bytes
+    ) -> dict:
+        return self._enviar_importacion(
+            empresa_id, "previsualizar", filename, contenido
+        )
+
+    def confirmar_importacion(
+        self, empresa_id: int, filename: str, contenido: bytes, filas: list[int]
+    ) -> dict:
+        if not filas or any(type(fila) is not int or fila < 2 for fila in filas):
+            raise SunatApiError("Debes autorizar al menos una fila válida.")
+        return self._enviar_importacion(
+            empresa_id, "confirmar", filename, contenido,
+            data={"filas_autorizadas": json.dumps(filas)},
+        )
+
+    def _enviar_importacion(
+        self, empresa_id: int, accion: str, filename: str, contenido: bytes, **kwargs,
+    ) -> dict:
+        extension = Path(filename).suffix.lower()
+        mime = {
+            ".csv": "text/csv",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }.get(extension)
+        if mime is None:
+            raise SunatApiError("Selecciona un archivo CSV o XLSX.")
+        return self._request(
+            "POST",
+            f"/api/v1/empresas/{empresa_id}/comprobantes/importacion/{accion}",
+            files={"archivo": (Path(filename).name, contenido, mime)},
+            timeout=max(self.timeout, 90),
+            **kwargs,
         )

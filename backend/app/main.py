@@ -6,6 +6,9 @@ from backend.app.core.config import settings
 from backend.app.api.routes.health import router as health_router
 from backend.app.api.routes.empresas import router as empresas_router
 from backend.app.api.routes.empresa_sunat import router as empresa_sunat_router
+from backend.app.api.routes.comprobantes import router as comprobantes_router
+from backend.app.api.routes.sire_propuestas import router as sire_propuestas_router
+from backend.app.api.routes.sire_operaciones import router as sire_operaciones_router
 from backend.app.api.routes.sunat_connection import (
     router as sunat_connection_router,
 )
@@ -88,6 +91,16 @@ app.include_router(
     prefix="/api/v1/empresas",
     tags=["Conexión SUNAT"]
 )
+
+app.include_router(
+    comprobantes_router,
+    prefix="/api/v1/empresas",
+    tags=["Comprobantes"]
+)
+
+
+app.include_router(sire_propuestas_router, prefix="/api/v1/empresas", tags=["SIRE propuestas"])
+app.include_router(sire_operaciones_router, prefix="/api/v1/empresas", tags=["SIRE operaciones"])
 
 
 @app.get("/")

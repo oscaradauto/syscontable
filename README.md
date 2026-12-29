@@ -43,7 +43,7 @@ La API permite guardar una configuración SUNAT independiente por RUC:
 - `GET /api/v1/empresas/{empresa_id}/sunat`
 - `PUT /api/v1/empresas/{empresa_id}/sunat`
 
-El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse.
+El RUC se toma del registro de la empresa. La API nunca devuelve la Clave SOL, el usuario SOL ni el secreto de la aplicación. Estos valores se cifran antes de almacenarse. La respuesta pública incluye Client ID y el indicador `credenciales_configuradas`, sin descifrar el Client Secret para el escritorio.
 
 ## Autenticación y prueba de conexión SUNAT
 
@@ -55,7 +55,9 @@ Body para SIRE:
 
 ```json
 {
-  "servicio": "sire"
+  "servicio": "sire",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -63,7 +65,9 @@ Body para GRE:
 
 ```json
 {
-  "servicio": "gre"
+  "servicio": "gre",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -71,7 +75,9 @@ Body para consulta integrada de validez CPE:
 
 ```json
 {
-  "servicio": "consulta_cpe"
+  "servicio": "consulta_cpe",
+  "usuario_sol": "USUARIO_SOL",
+  "clave_sol": "CLAVE_SOL"
 }
 ```
 
@@ -97,17 +103,148 @@ El campo `ambiente` se guarda por empresa y se muestra en la respuesta. La prueb
 
 Iniciar el backend desde la raíz del repositorio:
 
-`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8001`
+`python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000`
 
 En otra terminal, iniciar la aplicación de escritorio:
 
 `python -m desktop.main`
 
-La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y probar SIRE, GRE o la consulta integrada CPE.
+La pantalla permite seleccionar una empresa activa, guardar su configuración SUNAT y conectar a SIRE.
 
-El cliente de escritorio utiliza por defecto `http://127.0.0.1:8001`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
+- Empresa nueva: ingresa Client ID y Client Secret y guarda. Se piden Usuario SOL y Clave SOL únicamente al conectar.
+- Empresa con configuración guardada: Client ID se carga de la BD y Client Secret se representa mediante una máscara fija de solo lectura (no es el valor del secreto). Ingresa solo Usuario SOL y Clave SOL y pulsa **Conectar SUNAT**. El backend descifra el Client Secret de esa empresa durante OAuth; no se envía ni la máscara ni el secreto en la solicitud del escritorio.
+- Para rotar el Client Secret, pulsa **Cambiar** y guarda el reemplazo. Cancela para recuperar el estado guardado. No se autentica mientras haya cambios sin guardar.
+- Tras una autenticación válida se guardan las credenciales SOL cifradas y se invalidan tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. No se modifica el esquema de MySQL; conserva la misma `SECRET_ENCRYPTION_KEY` que se usó para cifrar los datos existentes.
+- Clientes anteriores pueden seguir enviando explícitamente `client_secret` en la prueba de conexión; solo se guarda ese reemplazo después de una autenticación válida.
+
+El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
 
 `$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
+
+## Consulta de períodos SIRE (RVIE / RCE)
+
+**Alcance de esta rama: consulta y preparación local, sin envíos tributarios.**
+Se permiten autenticación, solicitud de tickets de descarga, consulta del libro
+y de propuestas, conciliación, ajustes de datos locales y generación de TXT/ZIP.
+Aceptar, complementar, reemplazar o presentar registros ante SUNAT no se
+ejecuta desde Syscontable: el bloqueo se aplica en la interfaz, cliente y API
+(HTTP 403). Las variables SIRE_ENVIO_HABILITADO y SIRE_CARGA_HABILITADA se
+conservan por compatibilidad, pero ni siquiera con ambas en true habilitan
+envíos. El código de transporte anterior queda para ensayos simulados y una
+etapa futura autorizada por el usuario.
+
+Con una sesión SUNAT activa, abre **SIRE · RVIE / RCE** en el menú principal.
+Selecciona el Registro de Ventas (RVIE) o el Registro de Compras (RCE) y pulsa
+**Consultar períodos**. El resumen anual muestra los ejercicios del más reciente
+al más antiguo, el estado anual informado por SUNAT y los conteos de períodos
+presentados, no presentados y otros.
+
+Selecciona un ejercicio para consultar los meses que SUNAT informó, con su código
+de período tributario y descripción y código de estado. Puedes filtrar el detalle
+por estado sin volver a llamar a SUNAT. Los conteos se calculan a partir de los
+meses informados y no sustituyen el estado anual original. No se inventan meses
+ausentes en la respuesta. Cambiar de libro requiere una nueva consulta.
+
+Esta pantalla solo consulta información; no presenta, acepta ni modifica registros
+en SUNAT ni guarda datos en MySQL.
+
+## Revisión de propuesta SIRE contra MySQL
+
+1. En **SIRE · RVIE / RCE**, consulta los períodos, selecciona el ejercicio y
+   un mes **No Presentado** y pulsa **Revisar propuesta del período seleccionado**.
+2. Pulsa **Solicitar descarga**. La API solicita la exportación TXT completa
+   (sin filtros) y devuelve el ticket. Pulsa **Consultar ticket y comparar**
+   hasta que SUNAT informe el estado terminado (06). No es necesario solicitar
+   otro ticket si aún se está procesando. También puedes recuperar un ticket
+   de exportación de propuesta del mismo período o abrir el TXT/ZIP original
+   descargado desde SUNAT.
+3. El backend lee los archivos en memoria (sin extraerlos al disco), valida RUC
+   y período, y compara con los comprobantes de la empresa y el libro seleccionados.
+   La tabla distingue coincidencias de los campos comparados, diferencias,
+   exclusivos SUNAT, exclusivos Syscontable y registros que requieren revisión.
+   Usa los filtros, paginación y doble clic para ver el detalle.
+4. Elige **Aceptar**, **Complementar** o **Reemplazar** como decisión de trabajo
+   y guarda el borrador JSON local tras confirmar. El borrador conserva la
+   comparación y los documentos candidatos de cada estrategia; contiene datos
+   contables, por lo que debe guardarse en un lugar seguro. **No es un archivo
+   de carga SUNAT ni ejecuta la decisión en SUNAT**. No registra un preliminar,
+   no presenta libros y no modifica MySQL.
+5. Para retomar una revisión, vuelve a seleccionar la misma empresa, libro y
+   período, pulsa **Abrir borrador JSON** y selecciona el archivo guardado.
+   Se valida el RUC contra la empresa activa y se recuperan comparación,
+   filtros disponibles y decisión. Los importes corresponden a la instantánea
+   anterior; para datos actualizados consulta de nuevo SUNAT/MySQL.
+6. **Historial local** muestra los últimos 200 eventos por empresa, libro y
+   mes en la carpeta de datos de la aplicación de este equipo. No es historial
+   oficial ni se sincroniza con otros equipos. **Requisitos de preparación** muestra
+   las verificaciones pendientes de la decisión y explica por qué está
+   bloqueado el envío (sin realizar llamadas de escritura).
+
+Criterios y límites de esta etapa:
+
+- Se solicita TXT (codTipoArchivo 0). Se admiten ZIP con TXT y TXT plano de
+  propuesta según los campos iniciales de los anexos RVIE 2 y RCE 8.
+  La lectura falla ante estructuras no reconocidas, empresas o períodos distintos.
+  Límites: 20 MB comprimidos/descomprimidos, 20.000 filas SUNAT y 100.000
+  comprobantes locales del libro; no se truncan silenciosamente los resultados.
+- Identidad: tipo, serie y número; en compras incluye el documento del proveedor.
+  Se normalizan ceros iniciales del número. Se compara fecha, contraparte,
+  moneda, base gravada, IGV e importe total. No implica una validación integral
+  tributaria. Los rangos, importes incompletos, descuentos, monedas ajenas a PEN
+  y claves ambiguas requieren revisión manual.
+- El modelo admite período tributario explícito (AAAAmm). Los comprobantes
+  anteriores a la migración quedan sin asignar: se muestran por fecha de emisión
+  o coincidencia de identidad como candidatos, no como obligaciones determinadas.
+  Si una coincidencia corresponde a otro período asignado, requiere revisión.
+- La ausencia de registros solo se interpreta como propuesta vacía cuando el
+  servicio oficial la indica expresamente con códigos documentados; no ante
+  archivos inválidos ni otros errores HTTP.
+- Basado en manuales API SIRE Ventas v31 (5.16–5.18) y Compras v29
+  (5.31, 5.32 y 5.34), disponibles en
+  https://cpe.sunat.gob.pe/node/158. Las pruebas HTTP usan respuestas simuladas;
+  validar formatos y estados de los archivos reales antes de habilitar
+  aceptación, complemento o reemplazo efectivos en SUNAT.
+
+Reinicia el backend y el escritorio después de ejecutar la migración descrita
+en la siguiente sección.
+
+## Importación de comprobantes (Excel y CSV)
+
+En **Conexión SUNAT**, selecciona una empresa activa, autentícate y abre
+**Comprobantes** en el menú lateral principal. Solo podrás importar para la empresa
+de esa sesión; para cambiar de empresa, pulsa **Salir** y vuelve a conectar.
+Selecciona un archivo `.csv` o `.xlsx` (máximo 10 MB y 5.000 comprobantes; en Excel
+se usa la hoja activa). La importación guarda datos localmente y no llama a SUNAT.
+
+Si no aparecen empresas activas, pulsa **Actualizar lista** o revisa **Configuración**.
+Verifica que el backend se inició con la base de datos que contiene las empresas:
+`syscontable_test` es una base separada cuyos datos de integración se limpian al
+terminar las pruebas. En PowerShell las variables de entorno de una terminal
+pueden seguir vigentes; detén el backend antes de cambiar de base y reinícialo
+con la configuración deseada. No copies credenciales reales a la base de pruebas.
+
+1. Pulsa **Plantilla CSV** para guardar los encabezados admitidos. Completa una fila
+   por comprobante, con `VENTA` o `COMPRA` en `tipo_operacion`. Conserva los códigos
+   y números de documento como texto y completa las bases, tributos e importe total.
+2. Selecciona el archivo y pulsa **Previsualizar y validar**. La API revisa los datos y
+   distingue filas válidas, errores y duplicados en el archivo o en MySQL. No guarda nada.
+3. Elige ventas, compras o ambas operaciones y autoriza las filas válidas con las casillas.
+   Doble clic sobre una fila para ver sus datos y observaciones.
+4. Confirma explícitamente la importación. El sistema vuelve a validar las filas
+   autorizadas usando los mismos bytes revisados y solo guarda esas filas.
+   Si datos existentes impiden importar alguna de ellas, no las guarda y solicita
+   otra previsualización. Si se pierde la respuesta de la API, vuelve a previsualizar
+   antes de reintentar.
+
+Reinicia el backend y el escritorio después de actualizar el código para que ambos
+admitan la selección de filas. Los endpoints son
+`POST /api/v1/empresas/{empresa_id}/comprobantes/importacion/previsualizar` y
+`POST /api/v1/empresas/{empresa_id}/comprobantes/importacion/confirmar`.
+La confirmación del escritorio envía el archivo multipart y `filas_autorizadas`
+(lista JSON de números de fila, empezando en 2).
+
+No se genera ni modifica información en SUNAT. La importación de XML se añadirá
+en una etapa posterior.
 
 ## Pruebas
 
@@ -130,12 +267,32 @@ Ejecutar las pruebas unitarias de configuración OAuth:
 La aplicación incluye una opción **Actualizar sistema** que consulta la última versión estable publicada en GitHub Releases. No consulta ramas de desarrollo ni descarga código fuente de Git.
 
 - El instalador de Windows se genera con PyInstaller e Inno Setup 6.
-- El paquete incluye la aplicación de escritorio y la API local.
+- El paquete incluye la aplicación de escritorio, la API local y las migraciones Alembic.
 - La API local se inicia junto con la aplicación instalada y se cierra al salir.
 - La configuración local se conserva en el archivo .env de la carpeta de instalación.
 - Antes de instalar una actualización, el escritorio descarga el instalador y valida su SHA-256.
 - El workflow de publicación solo acepta tags vX.Y.Z cuyo commit ya sea antecesor de main.
 - Los cambios de ramas de trabajo no se ofrecen hasta integrarse en main y publicarse como una versión estable.
+
+### Actualizar una instalación existente (MySQL)
+
+Antes de actualizar, exporta una copia de seguridad de la base local y conserva
+el archivo `.env` (incluida su clave de cifrado) en un lugar seguro. Cierra
+también cualquier backend iniciado manualmente. Al iniciar el backend
+empaquetado, se aplica `alembic upgrade head` sobre la base configurada en el
+`.env`, antes de admitir consultas. No se necesita Python ni ejecutar SQL
+manualmente. MySQL debe estar disponible y el usuario necesita permisos de
+creación y modificación de tablas. No se cambia la base configurada, no se
+borra información ni se ejecutan downgrades. Si la base ya tiene la última
+revisión, no se repiten las migraciones. Si existen tablas sin historial Alembic,
+la versión es desconocida o una migración falla, el backend no inicia; no
+recrees tablas ni ejecutes `stamp` para forzar la actualización. MySQL puede
+aplicar DDL parcialmente, así que conserva el respaldo y revisa el error.
+
+Para diagnosticar desde PowerShell, dentro de la carpeta de instalación y con
+el backend cerrado, puedes ejecutar `.\SyscontableBackend.exe --migrate-only`.
+El comando aplica únicamente migraciones y termina sin iniciar la API.
+`--migration-info` muestra la revisión incluida sin conexión a MySQL.
 
 ### Generar un instalador local
 
@@ -146,3 +303,187 @@ En Windows, instala Inno Setup 6 y ejecuta el script scripts/build-windows.ps1 d
 Después de integrar los cambios en main, crea y publica un tag con formato vX.Y.Z. GitHub Actions comprobará que el commit pertenece a main, compilará los ejecutables, generará el instalador y publicará el instalador junto con su checksum SHA-256.
 
 La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en el archivo .env local. El instalador no incluye credenciales ni crea un servidor MySQL.
+
+### Períodos presentados y diagnóstico de descarga
+
+- Si el período está **Presentado**, la pantalla ofrece **Consultar registro
+  presentado** en lugar de revisar la propuesta. Para RVIE, el flujo solicita
+  el reporte por período (manual RVIE v29, sección 5.27, proceso 23), consulta
+  su ticket y permite guardar el ZIP. No se compara el libro presentado como
+  si fuera una propuesta ni se modifica SUNAT o MySQL.
+- Para RCE presentado, se solicita el reporte con el servicio documentado en
+  el manual RCE v28, sección 5.51 y anexo I (proceso 70). Selecciona PEN o USD,
+  solicita el ticket, consulta hasta que esté terminado y guarda el ZIP.
+  El endpoint y los parámetros están cubiertos por pruebas simuladas; todavía
+  se requiere una prueba contra SUNAT para confirmar su comportamiento real.
+- Aceptar, complementar y reemplazar cuentan con preparación y seguimiento
+  controlado de solo consulta. No se permite carga ni aceptación tributaria;
+  el generador solo cubre el subconjunto descrito a continuación.
+- Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
+  `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
+  un HTTP 404 de SUNAT se intenta `exportarpropuesta` (manual v29).
+  No hay reintento de ruta ante permisos, validaciones o errores 500. Un
+  HTTP 500 de SUNAT no significa que la propuesta esté vacía.
+- Los rechazos muestran el HTTP original y los códigos de SUNAT disponibles.
+  No se devuelve el cuerpo bruto ni el token de autenticación.
+
+### Preparación y auditoría del SIRE
+
+1. Haz respaldo de MySQL y detén el backend. En desarrollo ejecuta `python -m alembic upgrade head`; la instalación empaquetada lo aplica al iniciar.
+   La revisión `e1b7c492a830` añade período tributario y auditoría; la revisión
+   `f3a8d216c740` añade el perfil SIRE nullable y los manifiestos. No se infieren
+   períodos ni perfiles históricos.
+2. Mantén `SIRE_ENVIO_HABILITADO=false` y `SIRE_CARGA_HABILITADA=false` en el .env.
+   Reinicia backend y escritorio. Ambas banderas se conservan por compatibilidad; esta rama rechaza envíos incluso si estuvieran en true.
+3. En un período **No Presentado**, selecciona **Preparar aceptación** y luego
+   **Revisar preparación** cuando SUNAT genere el ticket. Revisa diferencias,
+   documentos de ambos orígenes y asigna el período explícito desde el detalle de
+   comprobantes locales editables. El campo opcional está disponible en las
+   importaciones Excel/CSV. La API revalida la revisión y vence a los 15 minutos.
+4. **Operaciones MySQL** permite recuperar una operación y consultar sus eventos.
+   Los borradores anteriores siguen siendo independientes y no autorizan envíos.
+5. La pantalla no muestra botones de envío ni presentación. La decisión de
+   trabajo y su estado LISTO no constituyen aceptación ni presentación; son
+   preparación local para evaluar con el contador. Quedan pendientes la
+   certificación de los envíos reales y la presentación definitiva.
+6. Los intentos anteriores, si existieran, se conservan en el historial. La
+   consulta de sus tickets sigue disponible mediante **Consultar ticket de operación**
+   y solo se muestra la descarga de reporte cuando está disponible. No permite iniciar otro envío.
+   Un ticket terminado no equivale a una constancia de presentación.
+7. **Exportar candidatos CSV** sigue siendo un archivo de trabajo, no un
+   archivo de carga. Para generar el TXT/ZIP usa el siguiente flujo.
+
+Los eventos guardan contexto, estado, fechas UTC, ticket y huella mediante la
+operación asociada. No almacenan token ni credenciales; no son una constancia
+tributaria ni una auditoría de identidad de usuarios (la API local todavía no
+tiene autenticación de usuarios). No exponer la API local a otras máquinas.
+Los ensayos de aceptación, seguimiento y TUS utilizan SUNAT simulado, no libros
+reales. Documentación oficial: https://cpe.sunat.gob.pe/node/158 (RVIE v32,
+RCE v29).
+
+
+### Preparación de complemento y reemplazo mediante TXT/ZIP
+
+**Los envíos están bloqueados en esta rama.** Para empezar utiliza RVIE y un
+período No Presentado con propuesta disponible y comprobantes locales de prueba.
+No utilices datos inventados en un envío real.
+
+1. Solicita y compara la propuesta como antes. En el detalle del comprobante
+   local editable, asigna el período tributario y vuelve a comparar. Pulsa
+   **Configurar datos SIRE del comprobante local**. Indica forma de emisión,
+   confirma el alcance ordinario y, en RCE, selecciona el destino de toda la base
+   e IGV (DG/DGNG/DNG) y la clasificación de compras o NO_APLICA. Nunca se
+   deducen estos datos del importe, tipo de comprobante o serie. Las ediciones
+   posteriores de datos contables limpian el perfil salvo nueva confirmación.
+2. Elige **Complementar** o **Reemplazar** en Decisión de trabajo. Pulsa
+   **Preparar complemento** (indica el correlativo real, 01–99) o
+   **Preparar reemplazo**. La API solicita un nuevo ticket de revisión y registra
+   la operación MySQL. Pulsa **Revisar preparación** hasta obtener LISTO
+   o ARCHIVO_OBSERVADO. En **Ver validaciones** aparecen los motivos por
+   comprobante; no se produce un archivo parcial.
+3. **Guardar ZIP para validar** genera y descarga el ZIP con un único TXT,
+   nombre oficial, SHA-256 y número de registros. Conserva su nombre.
+   Reemplazo utiliza todos los locales del período; verifica el conteo de
+   exclusivos SUNAT que quedarían fuera. Complemento utiliza solo exclusivos
+   locales y bloquea diferencias/ambigüedades. Los datos se revalidan antes de
+   descargar el archivo local.
+4. Para reemplazo, prueba el archivo con el [Programa Validador SIRE (PVSIRE)](https://cpe.sunat.gob.pe/programa-validador-sire-pvsire).
+   PVSIRE no valida complementos. Para complemento revisa los requisitos del
+   anexo correspondiente y el correlativo. La generación usa UTF-8, CRLF y
+   palote final; el formato debe confirmarse con el software oficial. Si el
+   formato no es aceptado, no habilites la carga: conserva el reporte para corregir.
+5. La carga TUS, aceptación, complementación y reemplazo reales quedan fuera
+   del alcance de la rama. Los archivos se guardan para revisar con el contador;
+   solo se conservan las pruebas simuladas de transporte y los mecanismos
+   de consulta de tickets y reportes existentes. No hay envío desde Syscontable.
+
+| Operación | Anexo | Campos generados | Nombre TXT |
+| --- | --- | --- | --- |
+| RVIE complemento | 2 | 50 | RUC-CPF-AAAAMM-NN.txt |
+| RVIE reemplazo | 3 | 33 (sin campos de libre uso) | LE + RUC + AAAAMM00140400021112.txt |
+| RCE complemento (nuevos CP) | 8 | 76 | RUC-CP-AAAAMM-NN.txt |
+| RCE reemplazo | 11 | 37 (sin campos de libre uso) | LE + RUC + AAAAMM00080400021112.txt |
+
+Alcance actual: documentos individuales válidos en PEN, emitidos en el mismo
+mes, con importes ordinarios positivos o NC negativas (referencia individual
+del mismo mes), contraparte identificada y perfil explícito. RVIE: tipos
+01/03/07/08; RCE: 01/07/08 y clasificación sin reparto entre destinos.
+Complemento solo físico autorizado; reemplazo físico/electrónico. No se
+automatizan notas de otros períodos, documentos anulados, moneda extranjera,
+ISC, IVAP, ICBPER, exportación, no domiciliados, consolidaciones, detracciones,
+atribuciones, beneficios especiales, complementación de campos de documentos
+ya propuestos, exclusiones/inclusiones, propuestas sin movimiento, generación,
+presentación o reversión del libro. El validador local no certifica validez
+tributaria; no se han ejecutado cargas reales ni PVSIRE desde este entorno.
+
+Fuentes técnicas: [Anexos RVIE RS 112-2021](https://www.sunat.gob.pe/legislacion/superin/2021/anexo-112-2021.pdf),
+[modificación Anexo 2](https://www.sunat.gob.pe/legislacion/superin/2023/anexoII-000138-2023.pdf),
+[modificación Anexo 3](https://www.sunat.gob.pe/legislacion/superin/2023/anexoIII-000138-2023.pdf),
+[Anexos RCE RS 040-2022](https://www.sunat.gob.pe/legislacion/superin/2022/anexo-040-2022.pdf)
+y manuales de servicios web RVIE v32 / RCE v29 (octubre 2026).
+
+### Fase 5: vista previa exacta y laboratorio sin conexión
+
+La vista **Vista previa TXT** se habilita si existe una revisión LISTO de
+complemento o reemplazo que corresponde a la decisión elegida. Recupera el ZIP
+de esa revisión, comprueba SHA-256, nombre, único TXT, cantidad de registros,
+campos, UTF-8 y CRLF. Permite recorrer los registros por índice, inspeccionar cada
+campo (incluidos los vacíos), la línea delimitada exacta y los totales en PEN.
+Guarda el TXT sin reconstruirlo; **Guardar ZIP para validar** conserva
+exactamente el ZIP revisado. Guardar TXT no equivale a guardar el ZIP ni a
+validarlo en SUNAT.
+
+Para ensayar sin backend, credenciales SOL ni MySQL, desde la raíz del
+repositorio con el entorno virtual activo y las dependencias del proyecto:
+
+```powershell
+python -m desktop.sire_laboratorio
+```
+
+1. Selecciona RVIE o RCE y el escenario **Válido**; abre la revisión simulada.
+2. Pulsa **Solicitar descarga**, luego **Consultar ticket y comparar** hasta
+   obtener la comparación (primera consulta pendiente, segunda lista).
+3. Selecciona **Complementar propuesta**, pulsa **Preparar complemento**,
+   indica 01 y confirma la preparación local. Pulsa **Revisar preparación**
+   hasta LISTO. Abre **Vista previa TXT**, guarda el TXT y después el ZIP.
+4. Repite con **Reemplazar propuesta** y con el otro libro. Resultado esperado:
+
+   | Libro | Acción | Anexo | Registros | Campos por registro |
+   | --- | --- | --- | --- | --- |
+   | RVIE | Complementar | 2 | 1 | 50 |
+   | RVIE | Reemplazar | 3 | 2 | 33 |
+   | RCE | Complementar | 8 | 1 | 76 |
+   | RCE | Reemplazar | 11 | 2 | 37 |
+
+   En ambos reemplazos, un registro exclusivo de la propuesta simulada queda
+   fuera. Comprueba el aviso, el número de registros y la huella del ZIP.
+5. Repite el complemento con **Observado** (debe bloquearse por período/perfil)
+   y **Sin candidatos locales** (debe bloquearse por falta de candidatos).
+   Puedes corregir período y perfil en el detalle de un comprobante del escenario
+   observado, volver a comparar y preparar otro archivo.
+
+El laboratorio utiliza servicios del motor real con una propuesta determinista
+y SQLite en memoria, una base nueva por escenario. No crea conexiones SUNAT
+ni MySQL y bloquea cualquier envío, incluso si las banderas reales estuvieran
+habilitadas. No lee ni escribe los comprobantes reales. El historial de prueba
+es temporal; los archivos guardados permanecen en la carpeta de pruebas
+sugerida `%USERPROFILE%\syscontable-sire-PRUEBAS\<sesión>` o en la ubicación
+elegida. Tienen RUC y documentos ficticios: **nunca cargar a SUNAT**. No
+requiere migraciones adicionales ni modificar el .env.
+
+Pruebas de desarrollo (comparación byte a byte con referencias sintéticas,
+manifiestos alterados, casos observados e interacción con la interfaz):
+
+```powershell
+python -m unittest tests.test_sire_archivo tests.test_sire_archivo_preview tests.test_sire_laboratorio tests.test_sire_propuesta_desktop -v
+```
+
+**Validación externa pendiente:** el [PVSIRE oficial](https://cpe.sunat.gob.pe/programa-validador-sire-pvsire)
+valida archivos de reemplazo, no los de complemento. Para esa comprobación usa
+únicamente un archivo de reemplazo con datos permitidos y auténticos de una
+empresa autorizada, cuyo RUC coincida con el del validador. Selecciona el libro
+correcto, valida el TXT o ZIP sin enviar el registro, conserva el reporte y
+corrige toda observación. Los archivos sintéticos del laboratorio no sirven
+como prueba de aceptación oficial. Los envíos permanecen bloqueados aunque pasen las
+pruebas locales; tampoco se certifican con ellas todos los casos tributarios
+fuera del alcance descrito arriba.

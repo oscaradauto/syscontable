@@ -15,9 +15,11 @@ SUNAT_CPE_API_URL = "https://api.sunat.gob.pe"
 
 
 class SunatApiError(RuntimeError):
-    def __init__(self, message: str, status_code: int = 502):
+    def __init__(self, message: str, status_code: int = 502, error_codes=(), *, upstream_status=None):
         super().__init__(message)
         self.status_code = status_code
+        self.error_codes = tuple(error_codes)
+        self.upstream_status = upstream_status
 
 
 class SunatApiService:
@@ -113,6 +115,7 @@ class SunatApiService:
                     params=params,
                     json=json,
                     timeout=(5, 30),
+                    allow_redirects=False,
                 )
             except requests.RequestException as error:
                 raise SunatApiError(
@@ -124,18 +127,43 @@ class SunatApiService:
                 continue
             if not 200 <= response.status_code < 300:
                 detail = ""
+                codes = []
                 try:
                     body = response.json()
                     detail = body.get("msg") or body.get("message") or ""
+                    errors = body.get("errors", [])
+                    if isinstance(errors, list):
+                        if len(errors) > 20:
+                            codes.append("desconocido")
+                        for entry in errors[:20]:
+                            code = str(entry.get("cod", "")) if isinstance(entry, dict) else ""
+                            codes.append(code if code.isdigit() else "desconocido")
+                        if errors and isinstance(errors[0], dict) and isinstance(errors[0].get("msg"), str):
+                            detail = errors[0]["msg"]
                 except (ValueError, AttributeError):
                     pass
-                message = "SUNAT rechazó la consulta."
-                if detail:
-                    message = f"{message} {str(detail)[:400]}"
+                upstream = response.status_code
+                message = f"SUNAT rechazó la consulta (HTTP {upstream})."
+                known_codes = [code for code in codes if code != "desconocido"]
+                if known_codes:
+                    message += f" Códigos SUNAT: {', '.join(dict.fromkeys(known_codes))}."
+                if isinstance(detail, str) and detail:
+                    # No incluir el cuerpo bruto (HTML, trazas o cabeceras);
+                    # tampoco devolver el token si aparece en el mensaje.
+                    safe_detail = " ".join(detail.replace(token_value, "[oculto]").split())[:400]
+                    message += f" {safe_detail}"
+                elif upstream == 404:
+                    message += " La operación o el recurso no está disponible en SUNAT."
+                elif upstream in (401, 403):
+                    message += " Verifica la sesión y los permisos del servicio SIRE/CPE."
+                elif upstream >= 500:
+                    message += " SUNAT no pudo procesar la solicitud; vuelve a intentarlo."
+                elif upstream == 429:
+                    message += " Demasiadas solicitudes; espera antes de reintentar."
                 status_code = 400 if response.status_code in (400, 422) else (
                     401 if response.status_code in (401, 403) else 502
                 )
-                raise SunatApiError(message, status_code)
+                raise SunatApiError(message, status_code, codes, upstream_status=upstream)
 
             try:
                 result = response.json()

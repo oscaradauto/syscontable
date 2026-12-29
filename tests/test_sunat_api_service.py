@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from backend.app.schemas.sunat_connection import SunatCpeValidationInput
-from backend.app.services.sunat_api_service import SunatApiService
+from backend.app.services.sunat_api_service import SunatApiError, SunatApiService
 
 
 class FakeDatabase:
@@ -102,6 +102,29 @@ class SunatApiServiceTests(unittest.TestCase):
             self.service.oauth.calls,
             [(7, "consulta_cpe", False), (7, "consulta_cpe", True)],
         )
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_error_sunat_sin_json_conserva_http_real(self, request):
+        request.return_value = Mock(status_code=404, json=Mock(side_effect=ValueError("html")))
+        with self.assertRaises(SunatApiError) as ctx:
+            self.service.consultar_periodos_sire(7, "rvie")
+        self.assertEqual(ctx.exception.upstream_status, 404)
+        self.assertIn("HTTP 404", str(ctx.exception))
+        self.assertNotIn("html", str(ctx.exception))
+        self.assertFalse(request.call_args.kwargs["allow_redirects"])
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_error_sunat_con_codigo_y_token_oculto(self, request):
+        request.return_value = Mock(status_code=422, json=lambda: {
+            "errors": [{"cod": "1139", "msg": "Proceso no permitido token-inicial"}]})
+        with self.assertRaises(SunatApiError) as ctx:
+            self.service.consultar_periodos_sire(7, "rvie")
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.upstream_status, 422)
+        self.assertEqual(ctx.exception.error_codes, ("1139",))
+        self.assertIn("HTTP 422", str(ctx.exception))
+        self.assertIn("1139", str(ctx.exception))
+        self.assertNotIn("token-inicial", str(ctx.exception))
 
     def test_schema_cpe_valida_datos_y_fecha(self):
         data = SunatCpeValidationInput.model_validate({
