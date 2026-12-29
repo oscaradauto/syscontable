@@ -164,8 +164,7 @@ class SunatApiClient:
                              timeout=max(self.timeout, 90))
 
     def ejecutar_operacion_sire(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella, huella_archivo=None):
-        return self._request("POST", f"/api/v1/empresas/{empresa_id}/sunat/sire/{libro}/{periodo}/operaciones/{operacion_id}/ejecutar",
-                             json={"confirmacion": confirmacion, "huella": huella, "huella_archivo": huella_archivo}, timeout=max(self.timeout, 240))
+        raise SunatApiError("Envíos bloqueados en esta rama. Solo consulta y preparación local SIRE.")
 
     def guardar_datos_sire(self, empresa_id, comprobante_id, datos):
         return self._request("PATCH", f"/api/v1/empresas/{empresa_id}/comprobantes/{comprobante_id}",

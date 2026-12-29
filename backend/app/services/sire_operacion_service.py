@@ -1,7 +1,7 @@
-"""Operaciones SIRE con revisión fresca, confirmación explícita y bitácora.
+"""Preparación y bitácora SIRE. Los envíos tributarios están bloqueados en esta rama.
 
-Aceptar inicia el preliminar, no genera/presenta el libro. Una respuesta
-ambigua nunca se reintenta: requiere conciliar el resultado en SUNAT.
+El transporte histórico se conserva para pruebas simuladas y una eventual
+implementación futura autorizada; no es accesible desde la API ni por el .env.
 """
 from datetime import datetime, timedelta, timezone
 from base64 import b64encode
@@ -66,7 +66,8 @@ def periodo_no_presentado(respuesta, periodo):
 
 
 def enviar_habilitado():
-    return settings.SIRE_ENVIO_HABILITADO and settings.API_HOST in ("127.0.0.1", "::1", "localhost")
+    # Decisión de alcance de esta rama: ni siquiera .env=true habilita mutaciones.
+    return False
 
 
 class SireOperacionService(SireConciliacionService):
@@ -231,9 +232,9 @@ class SireOperacionService(SireConciliacionService):
         return dict(paquete.resumen(), archivo_b64=b64encode(paquete.contenido).decode("ascii"))
 
     def ejecutar(self, empresa_id, libro, periodo, operacion_id, confirmacion, huella, huella_archivo=None):
-        op = self._operacion(empresa_id, libro, periodo, operacion_id)
         if not enviar_habilitado():
-            raise ConflictError("Envíos desactivados. La revisión no modifica SUNAT.")
+            raise ConflictError("Envíos bloqueados en esta rama. Solo consulta y preparación local SIRE.")
+        op = self._operacion(empresa_id, libro, periodo, operacion_id)
         if op.accion != "ACEPTAR" and not settings.SIRE_CARGA_HABILITADA:
             raise ConflictError("Carga de archivos desactivada; valida el formato antes de habilitarla.")
         if op.accion not in ACCIONES or op.estado != "LISTO":

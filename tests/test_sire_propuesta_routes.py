@@ -17,6 +17,21 @@ class SireRoutesTests(unittest.TestCase):
         app.dependency_overrides.pop(get_db, None)
         self.client.close()
 
+    @patch("backend.app.api.routes.sire_operaciones.SireOperacionService")
+    def test_ejecutar_bloqueado_sin_servicio_ni_base_de_datos(self, service):
+        from backend.app.core.config import settings
+        forbidden = Mock(side_effect=AssertionError("No debe acceder a MySQL"))
+        app.dependency_overrides[get_db] = forbidden
+        with patch.object(settings, "SIRE_ENVIO_HABILITADO", True), \
+             patch.object(settings, "SIRE_CARGA_HABILITADA", True):
+            for libro in ("rvie", "rce"):
+                path = f"/api/v1/empresas/7/sunat/sire/{libro}/202611/operaciones/op/ejecutar"
+                response = self.client.post(path, json={"confirmacion": "prueba", "huella": "a" * 64})
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("Envíos bloqueados", response.json()["detail"])
+        service.assert_not_called()
+        forbidden.assert_not_called()
+
     @patch("backend.app.api.routes.sire_propuestas.SireConciliacionService")
     def test_ticket_rutas_y_error_sunat(self, service):
         inst = service.return_value

@@ -82,6 +82,20 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.view.review_button.isEnabled())
         self.api.ejecutar_operacion_sire.assert_not_called()
 
+    def test_envio_bloqueado_aun_si_backend_antiguo_lo_anuncia_habilitado(self):
+        from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
+        self.view._show_comparison(comparacion(), "Prueba")
+        self.view.decision.setCurrentIndex(self.view.decision.findData("ACEPTAR"))
+        self.view._op = dict(estado="LISTO", accion="ACEPTAR", envio_habilitado=True, id="op")
+        self.view._buttons()
+        self.assertFalse(self.view.send_button.isEnabled())
+        self.view._ejecutar_operacion()
+        self.api.ejecutar_operacion_sire.assert_not_called()
+        client = SunatApiClient()
+        with patch.object(client, "_request") as request, self.assertRaises(SunatApiError):
+            client.ejecutar_operacion_sire(7, "rvie", PERIODO, "op", "prueba", "a"*64)
+        request.assert_not_called()
+
     def test_prepara_complemento_y_guarda_zip_sin_envio(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path

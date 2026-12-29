@@ -147,7 +147,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         title = QLabel(f"Propuesta {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Revisión sin envío; las operaciones de envío requieren confirmación explícita.")
+        status = QLabel(f"Estado del período SUNAT: {estado_periodo}. Modo consulta y preparación local. Envíos a SUNAT bloqueados.")
         status.setWordWrap(True)
         status.setTextFormat(Qt.TextFormat.PlainText)
         status.setObjectName("muted")
@@ -195,8 +195,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.review_button = QPushButton("Revisar / seguir operación")
         self.review_button.clicked.connect(self._revisar_operacion)
         acciones.addWidget(self.review_button)
-        self.send_button = QPushButton("Envío bloqueado" if simulado else "Confirmar operación SUNAT")
-        self.send_button.clicked.connect(self._ejecutar_operacion)
+        self.send_button = QPushButton("Envío SUNAT bloqueado")
+        self.send_button.setToolTip("Esta rama no permite aceptar, complementar ni reemplazar en SUNAT.")
         acciones.addWidget(self.send_button)
         acciones.addStretch()
         layout.addLayout(acciones)
@@ -281,7 +281,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.save_button = QPushButton("Guardar borrador local")
         self.save_button.clicked.connect(self._save)
         decision_row.addWidget(self.save_button)
-        self.preflight_button = QPushButton("Requisitos de envío")
+        self.preflight_button = QPushButton("Requisitos de preparación")
         self.preflight_button.clicked.connect(self._preflight)
         decision_row.addWidget(self.preflight_button)
         self.export_button = QPushButton("Exportar candidatos CSV")
@@ -346,12 +346,12 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
             "ENVIANDO": "Envío reservado. Si no hay ticket, verifica directamente en SUNAT antes de cualquier nueva decisión.",
         }
         mensaje = textos.get(estado, estado)
-        if estado == "LISTO" and not result.get("envio_habilitado"):
-            mensaje += " Envío imposible en laboratorio." if self.simulado else " Envíos desactivados en la configuración del backend."
+        if estado == "LISTO":
+            mensaje += " Envío imposible en laboratorio." if self.simulado else " Lista para revisión local; envío bloqueado en esta rama."
         if result.get("archivo"):
             a = result["archivo"]
             mensaje += (f" ZIP: {a['cantidad']} comprobantes · Anexo {a['anexo']} · "
-                        f"{a['campos']} campos. Valida el archivo fuera de Syscontable antes de enviar.")
+                        f"{a['campos']} campos. Valida el archivo fuera de Syscontable; no se enviará desde esta rama.")
             if result.get("accion") == "REEMPLAZAR":
                 mensaje += f" Se excluirían {a['omitidos_sunat']} comprobantes exclusivos de SUNAT."
         if result.get("errores_archivo"):
@@ -374,32 +374,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
                     self._resultado_operacion, "Consultando operación registrada...")
 
     def _ejecutar_operacion(self):
-        op = self._op
-        if self.simulado or not op or op.get("estado") != "LISTO" or not op.get("envio_habilitado") or not self._comparison:
-            return
-        frase = op["confirmacion"]
-        accion = op.get("accion", "ACEPTAR")
-        archivo = op.get("archivo")
-        if accion != "ACEPTAR" and (not archivo or self._zip_descargado != archivo["sha256"]):
-            return
-        aviso = (
-            "Se aceptará la propuesta COMPLETA de SUNAT (incluidos documentos no registrados en MySQL)."
-            if accion == "ACEPTAR" else
-            f"Se agregarán {archivo['cantidad']} documentos del ZIP a la propuesta; confirma que el correlativo y contenido son correctos."
-            if accion == "COMPLEMENTAR" else
-            f"Se reemplazará la propuesta completa por {archivo['cantidad']} documentos locales; "
-            f"se excluirán {archivo['omitidos_sunat']} exclusivos de SUNAT. Confirma que la contabilidad está completa y que este archivo pasó PVSIRE."
-        )
-        confirm, ok = QInputDialog.getText(self, "Confirmación de operación SUNAT",
-            f"{aviso}\nRUC {op['ruc']} · {self.libro.upper()} {self.periodo}. No presenta el libro. "
-            "Verifica que no existan operaciones con no domiciliados pendientes. "
-            f"\nEscribe exactamente: {frase}")
-        if not ok or confirm != frase:
-            return
-        self._start(self.api.ejecutar_operacion_sire,
-                    (self.empresa_id, self.libro, self.periodo, op["id"], confirm, op["huella"],
-                     archivo["sha256"] if archivo else None),
-                    self._resultado_operacion, "Enviando operación. No cierres ni repitas la operación...")
+        # También bloquea llamadas directas de clientes/automatizaciones antiguos.
+        self.message.setText("Envíos bloqueados en esta rama. Solo consulta y preparación local SIRE.")
 
     def _ver_validaciones(self):
         op = self._op or {}
@@ -612,11 +588,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.preview_button.setEnabled(self._archivo_listo())
         self.zip_button.setEnabled(self._archivo_listo())
         self.report_button.setEnabled(not self._busy and op.get("estado") == "TERMINADO_VERIFICAR" and bool(op.get("reportes")))
-        self.send_button.setEnabled(not self.simulado and ready and op.get("estado") == "LISTO"
-                                    and op.get("envio_habilitado") is True and not self._recuperado
-                                    and self.decision.currentData() == op.get("accion", "ACEPTAR")
-                                    and (op.get("accion", "ACEPTAR") == "ACEPTAR"
-                                         or bool(op.get("archivo") and self._zip_descargado == op["archivo"]["sha256"])))
+        self.send_button.setEnabled(False)
         self.filter.setEnabled(ready)
         self.decision.setEnabled(ready)
         self.save_button.setEnabled(ready and not self.simulado and bool(self.decision.currentData()))
@@ -932,7 +904,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         QMessageBox.information(self, "Requisitos de operación SIRE",
             f"{self.libro.upper()} / {self.periodo} · {decision}\n\n"
             f"{mensaje}\n\nPrepara una nueva revisión en {self.operations_button.text()}. Para complementación o reemplazo, completa el perfil SIRE, genera el ZIP y valida externamente. No se ha enviado nada.")
-        self._anotar("Requisitos de envío", "Envío bloqueado", decision=decision)
+        self._anotar("Requisitos de preparación", "Envío bloqueado", decision=decision)
 
     def _save(self):
         if self._comparison is None or not self.decision.currentData():

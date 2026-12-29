@@ -111,6 +111,16 @@ El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambi
 
 ## Consulta de períodos SIRE (RVIE / RCE)
 
+**Alcance de esta rama: consulta y preparación local, sin envíos tributarios.**
+Se permiten autenticación, solicitud de tickets de descarga, consulta del libro
+y de propuestas, conciliación, ajustes de datos locales y generación de TXT/ZIP.
+Aceptar, complementar, reemplazar o presentar registros ante SUNAT no se
+ejecuta desde Syscontable: el bloqueo se aplica en la interfaz, cliente y API
+(HTTP 403). Las variables SIRE_ENVIO_HABILITADO y SIRE_CARGA_HABILITADA se
+conservan por compatibilidad, pero ni siquiera con ambas en true habilitan
+envíos. El código de transporte anterior queda para ensayos simulados y una
+etapa futura autorizada por el usuario.
+
 Con una sesión SUNAT activa, abre **SIRE · RVIE / RCE** en el menú principal.
 Selecciona el Registro de Ventas (RVIE) o el Registro de Compras (RCE) y pulsa
 **Consultar períodos**. El resumen anual muestra los ejercicios del más reciente
@@ -154,7 +164,7 @@ en SUNAT ni guarda datos en MySQL.
    anterior; para datos actualizados consulta de nuevo SUNAT/MySQL.
 6. **Historial local** muestra los últimos 200 eventos por empresa, libro y
    mes en la carpeta de datos de la aplicación de este equipo. No es historial
-   oficial ni se sincroniza con otros equipos. **Requisitos de envío** muestra
+   oficial ni se sincroniza con otros equipos. **Requisitos de preparación** muestra
    las verificaciones pendientes de la decisión y explica por qué está
    bloqueado el envío (sin realizar llamadas de escritura).
 
@@ -275,7 +285,7 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
   El endpoint y los parámetros están cubiertos por pruebas simuladas; todavía
   se requiere una prueba contra SUNAT para confirmar su comportamiento real.
 - Aceptar, complementar y reemplazar cuentan con preparación y seguimiento
-  controlado. La carga tiene además una bandera propia desactivada por defecto;
+  controlado de solo consulta. No se permite carga ni aceptación tributaria;
   el generador solo cubre el subconjunto descrito a continuación.
 - Para RVIE pendiente, el manual vigente v31, sección 5.18, documenta
   `exportapropuesta?codTipoArchivo=0`; esta es la ruta principal. Solo ante
@@ -292,7 +302,7 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
    `f3a8d216c740` añade el perfil SIRE nullable y los manifiestos. No se infieren
    períodos ni perfiles históricos.
 2. Mantén `SIRE_ENVIO_HABILITADO=false` y `SIRE_CARGA_HABILITADA=false` en el .env.
-   Reinicia backend y escritorio. El envío también requiere API en loopback.
+   Reinicia backend y escritorio. Ambas banderas se conservan por compatibilidad; esta rama rechaza envíos incluso si estuvieran en true.
 3. En un período **No Presentado**, selecciona **Preparar aceptación** y luego
    **Revisar / seguir operación** cuando SUNAT genere el ticket. Revisa diferencias,
    documentos de ambos orígenes y asigna el período explícito desde el detalle de
@@ -300,17 +310,12 @@ La configuración de MySQL y la clave SECRET_ENCRYPTION_KEY deben completarse en
    importaciones Excel/CSV. La API revalida la revisión y vence a los 15 minutos.
 4. **Operaciones MySQL** permite recuperar una operación y consultar sus eventos.
    Los borradores anteriores siguen siendo independientes y no autorizan envíos.
-5. Solo tras validar los contratos con SUNAT y decidir conscientemente aceptar
-   la propuesta completa, habilita el envío en el backend local. Confirma la frase
-   exacta con RUC, libro y período (RCE exige declarar que no hay no domiciliados
-   pendientes). La aceptación inicia el preliminar, no presenta el libro. No se
-   genera el libro automáticamente. El operador debe revisar la propuesta completa
-   en SUNAT; la huella verifica la instantánea revisada y los datos locales, no
-   garantiza que la propuesta externa no haya cambiado después de exportarse.
-6. Una reserva única en MySQL impide otro intento de cualquiera de las tres
-   acciones para el mismo contexto. No reintentes si hay estado ENVIANDO o RESULTADO_INCIERTO: comprueba
-   directamente en SUNAT. El ticket terminado no es constancia de presentación.
-   No se implementa una anulación o desbloqueo automático de la reserva.
+5. **Envío SUNAT bloqueado** permanece deshabilitado. La decisión de trabajo
+   y su estado LISTO no constituyen aceptación ni presentación; son una revisión
+   local para evaluar con el contador.
+6. Los intentos anteriores, si existieran, se conservan en el historial. La
+   consulta de sus tickets sigue disponible y no permite iniciar otro envío.
+   Un ticket terminado no equivale a una constancia de presentación.
 7. **Exportar candidatos CSV** sigue siendo un archivo de trabajo, no un
    archivo de carga. Para generar el TXT/ZIP usa el siguiente flujo.
 
@@ -325,7 +330,7 @@ RCE v29).
 
 ### Preparación de complemento y reemplazo mediante TXT/ZIP
 
-**No habilites el envío durante la validación.** Para empezar utiliza RVIE y un
+**Los envíos están bloqueados en esta rama.** Para empezar utiliza RVIE y un
 período No Presentado con propuesta disponible y comprobantes locales de prueba.
 No utilices datos inventados en un envío real.
 
@@ -347,21 +352,16 @@ No utilices datos inventados en un envío real.
    Reemplazo utiliza todos los locales del período; verifica el conteo de
    exclusivos SUNAT que quedarían fuera. Complemento utiliza solo exclusivos
    locales y bloquea diferencias/ambigüedades. Los datos se revalidan antes de
-   descargar y antes de ejecutar.
+   descargar el archivo local.
 4. Para reemplazo, prueba el archivo con el [Programa Validador SIRE (PVSIRE)](https://cpe.sunat.gob.pe/programa-validador-sire-pvsire).
    PVSIRE no valida complementos. Para complemento revisa los requisitos del
    anexo correspondiente y el correlativo. La generación usa UTF-8, CRLF y
    palote final; el formato debe confirmarse con el software oficial. Si el
    formato no es aceptado, no habilites la carga: conserva el reporte para corregir.
-5. Por seguridad, la carga TUS requiere **ambas** banderas verdaderas, API local,
-   revisión vigente (15 minutos), hash de la comparación y del ZIP, reserva
-   atómica y frase explícita. Para reemplazo, la frase incluye libro completo
-   y PVSIRE validado; es una declaración humana, no una integración automática
-   con PVSIRE. Para RCE también se exige ausencia de no domiciliados.
-   No habilitar en este ciclo de pruebas. Tras un envío, **Revisar / seguir
-   operación** consulta exactamente el ticket y proceso; al terminar, permite
-   descargar los reportes de SUNAT sin interpretarlos como aceptación definitiva.
-   Un resultado incierto no permite reintentos ni otra decisión para el período.
+5. La carga TUS, aceptación, complementación y reemplazo reales quedan fuera
+   del alcance de la rama. Los archivos se guardan para revisar con el contador;
+   solo se conservan las pruebas simuladas de transporte y los mecanismos
+   de consulta de tickets y reportes existentes. No hay envío desde Syscontable.
 
 | Operación | Anexo | Campos generados | Nombre TXT |
 | --- | --- | --- | --- |
@@ -450,6 +450,6 @@ valida archivos de reemplazo, no los de complemento. Para esa comprobación usa
 empresa autorizada, cuyo RUC coincida con el del validador. Selecciona el libro
 correcto, valida el TXT o ZIP sin enviar el registro, conserva el reporte y
 corrige toda observación. Los archivos sintéticos del laboratorio no sirven
-como prueba de aceptación oficial. No habilites los envíos por pasar las
+como prueba de aceptación oficial. Los envíos permanecen bloqueados aunque pasen las
 pruebas locales; tampoco se certifican con ellas todos los casos tributarios
 fuera del alcance descrito arriba.

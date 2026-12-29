@@ -1,6 +1,6 @@
-"""Preparación, confirmación y seguimiento SIRE; sin presentación de libros."""
+"""Preparación y seguimiento de solo consulta SIRE; envíos bloqueados."""
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
@@ -54,12 +54,9 @@ def revisar(empresa_id: int, libro: Libro, periodo: str, operacion_id: str, db: 
 
 
 @router.post(RUTA + "/{operacion_id}/ejecutar")
-def ejecutar(request: Request, empresa_id: int, libro: Libro, periodo: str, operacion_id: str,
-             datos: Confirmacion, db: Session = Depends(get_db)):
-    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
-        raise HTTPException(403, "El envío solo está permitido desde el equipo local.")
-    return invocar(SireOperacionService(db).ejecutar, empresa_id, libro, periodo, operacion_id,
-                   datos.confirmacion, datos.huella, datos.huella_archivo)
+def ejecutar(empresa_id: int, libro: Libro, periodo: str, operacion_id: str, datos: Confirmacion):
+    # Mantener contrato para clientes antiguos, sin construir servicio ni sesión.
+    raise HTTPException(403, "Envíos bloqueados en esta rama. Solo consulta y preparación local SIRE.")
 
 
 @router.post(RUTA + "/{operacion_id}/seguimiento")

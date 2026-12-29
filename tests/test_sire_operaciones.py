@@ -49,6 +49,13 @@ class OperacionesTests(unittest.TestCase):
         self.habilitar.start()
         self.addCleanup(self.habilitar.stop)
 
+    def _solo_transporte_simulado(self):
+        # Solo para ensayar el transporte histórico con requests/TUS simulados.
+        # Ninguna configuración real puede levantar el bloqueo de esta rama.
+        simulacion = patch("backend.app.services.sire_operacion_service.enviar_habilitado", return_value=True)
+        simulacion.start()
+        self.addCleanup(simulacion.stop)
+
     def preparar_listo(self, libro="rvie"):
         op = self.service.preparar(7, libro, PER, "ACEPTAR")
         self.assertEqual(op["estado"], "REVISION_PENDIENTE")
@@ -73,6 +80,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.requests.post")
     def test_acepta_rvie_una_vez_y_seguimiento(self, post):
+        self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
         op = self.preparar_listo()
         post.return_value.status_code = 200
@@ -94,6 +102,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.requests.post")
     def test_rce_resultado_incierto_y_sin_reintentos(self, post):
+        self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
         op = self.preparar_listo("rce")
         post.side_effect = requests.Timeout()
@@ -108,6 +117,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.requests.post")
     def test_validacion_de_estado_huella_y_vencimiento(self, post):
+        self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
         op = self.preparar_listo()
         with self.assertRaises(ValueError):
@@ -128,6 +138,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.requests.post")
     def test_dos_revisiones_compiten_por_un_solo_envio(self, post):
+        self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
         first = self.preparar_listo()
         second = self.preparar_listo()
@@ -178,6 +189,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
     def test_reemplazo_tus_simulado_y_reporte_del_ticket(self, carga):
+        self._solo_transporte_simulado()
         op = self.archivo_listo("rce", "REEMPLAZAR")
         self.assertEqual(op["archivo"]["omitidos_sunat"], 1)
         self.assertIn("LIBRO COMPLETO PVSIRE VALIDADO", op["confirmacion"])
@@ -216,6 +228,7 @@ class OperacionesTests(unittest.TestCase):
 
     @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
     def test_tus_incierto_bloquea_otra_accion(self, carga):
+        self._solo_transporte_simulado()
         from backend.app.services.sunat_api_service import SunatApiError
         op = self.archivo_listo()
         settings.SIRE_ENVIO_HABILITADO = True
@@ -227,6 +240,36 @@ class OperacionesTests(unittest.TestCase):
             with self.assertRaises(ConflictError):
                 self.service.preparar(7, "rvie", PER, "REEMPLAZAR")
         carga.assert_called_once()
+
+    @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
+    @patch("backend.app.services.sire_operacion_service.requests.post")
+    def test_rama_bloquea_todas_las_acciones_aun_con_ambas_banderas_true(self, post, carga):
+        with patch.object(settings, "SIRE_ENVIO_HABILITADO", True), \
+             patch.object(settings, "SIRE_CARGA_HABILITADA", True):
+            for libro in ("rvie", "rce"):
+                for accion in ("ACEPTAR", "COMPLEMENTAR", "REEMPLAZAR"):
+                    with self.subTest(libro=libro, accion=accion):
+                        if accion == "ACEPTAR":
+                            self.comp = {"total_sunat": 1, "total_local": 0, "filas": []}
+                            self.service.consultar.return_value = {"listo": True, "comparacion": self.comp}
+                            op = self.preparar_listo(libro)
+                        else:
+                            op = self.archivo_listo(libro, accion)
+                        self.assertEqual(op["estado"], "LISTO")
+                        self.assertFalse(op["envio_habilitado"])
+                        archivo = op.get("archivo")
+                        if archivo:
+                            self.service.descargar_archivo(7, libro, PER, op["id"])
+                        with self.assertRaisesRegex(ConflictError, "Envíos bloqueados"):
+                            self.service.ejecutar(7, libro, PER, op["id"], op["confirmacion"],
+                                op["huella"], archivo["sha256"] if archivo else None)
+                        row = self.db.get(SireOperacion, op["id"])
+                        self.assertEqual(row.estado, "LISTO")
+                        self.assertIsNone(row.clave_envio)
+                        self.assertIsNone(row.fecha_envio)
+        self.service.oauth.obtener_token.assert_not_called()
+        post.assert_not_called()
+        carga.assert_not_called()
 
     def test_periodo_exacto_y_no_duplicados(self):
         self.assertTrue(periodo_no_presentado(periodos(), PER))
