@@ -117,7 +117,7 @@ def consultar_validez_cpe(
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except ValueError as error:
+    except (ValueError, SecretEncryptionError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except (SunatApiError, SunatOAuthError) as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error

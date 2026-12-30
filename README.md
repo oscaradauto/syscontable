@@ -519,3 +519,31 @@ corrige toda observación. Los archivos sintéticos del laboratorio no sirven
 como prueba de aceptación oficial. Los envíos permanecen bloqueados aunque pasen las
 pruebas locales; tampoco se certifican con ellas todos los casos tributarios
 fuera del alcance descrito arriba.
+
+### Consulta individual de CPE
+
+Desde la sesión SUNAT selecciona **Consulta de CPE**, ingresa RUC del emisor,
+tipo (01/03/07/08), serie, correlativo, fecha de emisión y monto total del
+documento electrónico. Pulsa **Consultar validez**. El monto es obligatorio
+en esta pantalla y se transmite en formato decimal con dos cifras, sin
+redondear ni convertir la moneda. Usa el importe del documento, no el
+importe contable de una nota ni el saldo pendiente.
+
+La API local protegida usa `POST /api/v1/empresas/{empresa_id}/sunat/consulta-cpe`.
+El RUC de la URL oficial se obtiene de la empresa seleccionada; `numRuc`
+identifica al emisor. El backend obtiene un token de consulta integrado
+(`client_credentials`) con las credenciales ya cifradas; los permisos de
+este servicio deben estar habilitados en SUNAT. No se reutiliza el token
+SIRE ni se exponen tokens en el escritorio.
+
+La respuesta distingue el resultado técnico de la operación del estado del
+comprobante, el RUC y el domicilio; muestra observaciones y códigos
+desconocidos sin afirmar que un documento es válido solo por un HTTP 200.
+No se registra, emite, anula, descarga XML/PDF ni cambia el estado de
+comprobantes en MySQL o SUNAT; la consulta sí transmite los datos mínimos
+del comprobante al endpoint oficial. No se requieren migraciones.
+
+Referencia: [Manual oficial del servicio web de consulta integrada](https://cpe.sunat.gob.pe/sites/default/files/inline-files/Manual-de-Consulta-Integrada-de-Comprobante-de-Pago-por-ServicioWEB_v2.pdf),
+secciones B, C y anexo. Las pruebas automatizadas usan respuestas simuladas;
+la habilitación de permisos y la consulta real deben verificarse en el equipo
+del usuario.

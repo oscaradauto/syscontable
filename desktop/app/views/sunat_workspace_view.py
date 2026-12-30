@@ -1,11 +1,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QStackedWidget,
@@ -13,7 +10,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
+from desktop.app.services.sunat_api_client import SunatApiClient
+from desktop.app.views.cpe_view import CpeView
 from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.sire_periodos_view import SirePeriodosView
@@ -149,7 +147,9 @@ class SunatWorkspaceView(QWidget):
         self.sire_view = SirePeriodosView(self.empresa_id, self.api)
         self.sire_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.sire_view)
-        self.pages.addWidget(self._build_cpe_page())
+        self.cpe_view = CpeView(self.empresa_id, self.api)
+        self.cpe_view.busy_changed.connect(self._operation_busy_changed)
+        self.pages.addWidget(self.cpe_view)
         self.pages.addWidget(self._build_gre_page())
         self.comprobantes_view = ComprobanteImportView(
             self.empresa_id, self.empresa_label, api_client=self.api
@@ -227,51 +227,6 @@ class SunatWorkspaceView(QWidget):
         layout.addStretch()
         return page
 
-    def _build_cpe_page(self):
-        page, layout = self._page_shell(
-            "Consulta de comprobantes electrónicos",
-            "Verifica la validez de una factura, boleta o nota emitida electrónicamente.",
-        )
-        panel, form_area = self._panel(
-            "Datos del comprobante",
-            "La consulta utiliza la autorización independiente de Consulta CPE configurada para esta empresa.",
-        )
-        form = QFormLayout()
-        form.setVerticalSpacing(12)
-        self.cpe_ruc = QLineEdit()
-        self.cpe_ruc.setPlaceholderText("RUC del emisor · 11 dígitos")
-        self.cpe_type = QComboBox()
-        self.cpe_type.addItem("Factura", "01")
-        self.cpe_type.addItem("Boleta", "03")
-        self.cpe_type.addItem("Nota de crédito", "07")
-        self.cpe_type.addItem("Nota de débito", "08")
-        self.cpe_serie = QLineEdit()
-        self.cpe_serie.setPlaceholderText("Ej. F001")
-        self.cpe_number = QLineEdit()
-        self.cpe_number.setPlaceholderText("Número correlativo")
-        self.cpe_date = QLineEdit()
-        self.cpe_date.setPlaceholderText("dd/mm/aaaa")
-        self.cpe_amount = QLineEdit()
-        self.cpe_amount.setPlaceholderText("Importe total (opcional)")
-        form.addRow("RUC emisor:", self.cpe_ruc)
-        form.addRow("Tipo comprobante:", self.cpe_type)
-        form.addRow("Serie:", self.cpe_serie)
-        form.addRow("Número:", self.cpe_number)
-        form.addRow("Fecha emisión:", self.cpe_date)
-        form.addRow("Importe:", self.cpe_amount)
-        form_area.addLayout(form)
-        self.cpe_button = QPushButton("Consultar validez")
-        self.cpe_button.setObjectName("primary")
-        self.cpe_button.clicked.connect(self._consultar_cpe)
-        form_area.addWidget(self.cpe_button)
-        self.cpe_result = QLabel("Completa los datos para consultar el comprobante.")
-        self.cpe_result.setObjectName("muted")
-        self.cpe_result.setWordWrap(True)
-        form_area.addWidget(self.cpe_result)
-        layout.addWidget(panel)
-        layout.addStretch()
-        return page
-
     def _build_gre_page(self):
         page, layout = self._page_shell(
             "Guías de remisión electrónica",
@@ -295,59 +250,15 @@ class SunatWorkspaceView(QWidget):
             button.style().unpolish(button)
             button.style().polish(button)
 
-    def _consultar_cpe(self):
-        ruc = self.cpe_ruc.text().strip()
-        serie = self.cpe_serie.text().strip().upper()
-        number = self.cpe_number.text().strip()
-        date = self.cpe_date.text().strip()
-        amount = self.cpe_amount.text().strip()
-        if len(ruc) != 11 or not ruc.isdigit():
-            QMessageBox.warning(self, "Dato inválido", "El RUC debe contener 11 dígitos.")
-            return
-        if len(serie) != 4 or not number.isdigit() or int(number) <= 0:
-            QMessageBox.warning(
-                self, "Dato inválido",
-                "La serie debe tener 4 caracteres y el número debe ser mayor que cero.",
-            )
-            return
-        datos = {
-            "numRuc": ruc,
-            "codComp": self.cpe_type.currentData(),
-            "numeroSerie": serie,
-            "numero": int(number),
-            "fechaEmision": date,
-        }
-        if amount:
-            try:
-                datos["monto"] = float(amount.replace(",", "."))
-            except ValueError:
-                QMessageBox.warning(self, "Dato inválido", "El importe no tiene un formato válido.")
-                return
-
-        self.cpe_button.setEnabled(False)
-        self.cpe_result.setText("Consultando la validez del comprobante en SUNAT...")
-        try:
-            result = self.api.consultar_validez_cpe(self.empresa_id, datos)
-        except SunatApiError as error:
-            self.cpe_result.setText(f"No se pudo completar la consulta: {error}")
-            QMessageBox.warning(self, "Consulta CPE", str(error))
-            return
-        finally:
-            self.cpe_button.setEnabled(True)
-        self.cpe_result.setText(
-            "Respuesta recibida de SUNAT:\n"
-            + "\n".join(f"{key}: {value}" for key, value in result.items())
-        )
-
     def _operation_busy_changed(self, busy: bool):
         # No cambiar de sesión ni iniciar otra petición con el mismo cliente
-        # mientras se consulta SIRE o se importa un lote.
+        # mientras se consulta SIRE/CPE o se importa un lote.
         for button in self.nav_buttons:
             button.setEnabled(not busy)
         self.logout_button.setEnabled(not busy)
 
     def _logout(self):
-        if self.comprobantes_view.is_busy or self.sire_view.is_busy:
+        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy:
             return
         worker = self.update_view._worker
         if worker is not None and worker.isRunning():

@@ -55,7 +55,7 @@ class SunatApiServiceTests(unittest.TestCase):
     def test_consulta_cpe_envia_numero_ruc_emisor(self, request):
         request.return_value = Mock(
             status_code=200,
-            json=lambda: {"success": True, "message": "Aceptado"},
+            json=lambda: {"success": True, "data": {"estadoCp": "1", "estadoRuc": "00", "condDomiRuc": "00"}},
         )
         payload = {
             "numRuc": "20987654321",
@@ -73,12 +73,15 @@ class SunatApiServiceTests(unittest.TestCase):
         self.assertEqual(args[0], "POST")
         self.assertTrue(args[1].endswith("/20123456789/validarcomprobante"))
         self.assertEqual(kwargs["json"]["numRuc"], "20987654321")
+        self.assertEqual(result["data"]["estadoCp"], "1")
+        self.assertEqual(self.service.oauth.calls, [(7, "consulta_cpe", False)])
+        self.assertFalse(kwargs["allow_redirects"])
 
     @patch("backend.app.services.sunat_api_service.requests.request")
     def test_renueva_token_una_vez_si_sunat_responde_401(self, request):
         request.side_effect = [
             Mock(status_code=401, json=lambda: {}),
-            Mock(status_code=200, json=lambda: {"success": True}),
+            Mock(status_code=200, json=lambda: {"success": True, "data": {"estadoCp": "1"}}),
         ]
 
         result = self.service.validar_comprobante(
@@ -144,6 +147,45 @@ class SunatApiServiceTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 403)
         request.assert_not_called()
         self.assertEqual(self.service.oauth.calls, [])
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_cpe_rechaza_respuesta_incompleta(self, request):
+        for payload in ([], {"success": True}, {"success": "true", "data": {"estadoCp": "1"}}):
+            request.return_value = Mock(status_code=200, json=lambda: payload)
+            with self.subTest(payload=payload), self.assertRaises(SunatApiError):
+                self.service.validar_comprobante(7, {})
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_cpe_no_reenvia_token_ni_campos_ajenos(self, request):
+        request.return_value = Mock(status_code=200, json=lambda: {
+            "success": True, "message": "token-inicial",
+            "access_token": "token-inicial",
+            "data": {"estadoCp": 2, "estadoRuc": "00", "condDomiRuc": "12",
+                     "observaciones": ["Revisar token-inicial"], "extra": "dato privado"}
+        })
+        result = self.service.validar_comprobante(7, {})
+        self.assertEqual(result["data"]["estadoCp"], "2")
+        self.assertEqual(result["data"]["observaciones"], ["Revisar [oculto]"])
+        self.assertNotIn("token-inicial", str(result))
+        self.assertNotIn("extra", result["data"])
+        self.assertNotIn("access_token", result)
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_cpe_success_false_no_equivale_a_comprobante_valido(self, request):
+        request.return_value = Mock(status_code=200, json=lambda: {
+            "success": False, "message": "Datos inconsistentes", "errorCode": "123",
+            "data": {"estadoCp": "1"}
+        })
+        result = self.service.validar_comprobante(7, {})
+        self.assertEqual(result, {"success": False, "message": "Datos inconsistentes", "errorCode": "123"})
+
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_cpe_no_permite_otro_endpoint_o_metodo(self, request):
+        url = "https://api.sunat.gob.pe/v1/contribuyente/contribuyentes/20123456789/validarcomprobante"
+        for metodo, destino in (("GET", url), ("POST", url + "/otro"), ("POST", "https://example.com")):
+            with self.subTest(metodo=metodo, destino=destino), self.assertRaises(SunatApiError):
+                self.service._request_json(7, "consulta_cpe", metodo, destino, "falso")
+        request.assert_not_called()
 
     def test_schema_cpe_valida_datos_y_fecha(self):
         data = SunatCpeValidationInput.model_validate({

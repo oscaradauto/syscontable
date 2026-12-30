@@ -213,6 +213,7 @@ class SunatApiClient:
             "POST",
             f"/api/v1/empresas/{empresa_id}/sunat/consulta-cpe",
             json=datos,
+            timeout=max(self.timeout, 150),
         )
 
 

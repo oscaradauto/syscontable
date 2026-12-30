@@ -4,6 +4,7 @@ import re
 import requests
 from sqlalchemy.orm import Session
 
+from backend.app.core.cpe import normalizar_respuesta_cpe
 from backend.app.models.empresa import Empresa
 from backend.app.services.sunat_oauth_service import (
     SunatOAuthError,
@@ -197,6 +198,11 @@ class SunatApiService:
                 raise SunatApiError(
                     "SUNAT respondió con un formato JSON no válido."
                 ) from error
+            if servicio == "consulta_cpe":
+                try:
+                    return normalizar_respuesta_cpe(result, token_value)
+                except ValueError as error:
+                    raise SunatApiError(str(error)) from error
             if isinstance(result, (dict, list)):
                 return result
             raise SunatApiError(
