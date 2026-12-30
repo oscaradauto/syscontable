@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "Syscontable"
     APP_ENV: str = "development"
-    APP_DEBUG: bool = True
+    APP_DEBUG: bool = False
     APP_VERSION: str = "0.1.0"
 
     # Configuración de MySQL

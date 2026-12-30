@@ -4,6 +4,8 @@ from pathlib import Path
 
 import requests
 
+from backend.app.core.local_auth import KEY_HEADER, get_local_api_key, local_api_url
+
 
 class SunatApiError(RuntimeError):
     """Error controlado al consumir la API de Syscontable."""
@@ -22,6 +24,7 @@ class SunatApiClient:
         self.base_url = configured_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
+        self.session.trust_env = False  # No proxy ni credenciales externas en la API local.
 
     def _request(
         self,
@@ -33,9 +36,18 @@ class SunatApiClient:
         **kwargs,
     ):
         try:
+            base_url = local_api_url(self.base_url)
+            key = get_local_api_key()
+        except (OSError, ValueError) as error:
+            raise SunatApiError("No se pudo establecer una conexión segura con la API local de Syscontable.") from error
+        headers = dict(kwargs.pop("headers", {}) or {})
+        headers[KEY_HEADER] = key
+        try:
             response = self.session.request(
                 method,
-                f"{self.base_url}{path}",
+                f"{base_url}{path}",
+                headers=headers,
+                allow_redirects=False,
                 timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
@@ -45,6 +57,8 @@ class SunatApiClient:
                 f"Verifica que el backend esté iniciado en {self.base_url}."
             ) from error
 
+        if 300 <= response.status_code < 400:
+            raise SunatApiError("La API local devolvió una redirección no autorizada.")
         if response.status_code == 404 and allow_not_found:
             return None
 

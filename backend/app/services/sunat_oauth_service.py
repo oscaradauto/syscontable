@@ -248,23 +248,7 @@ class SunatOAuthService:
             f"{SUNAT_TOKEN_URL}/{token_config['path']}/"
             f"{client_id}/oauth2/token/"
         )
-        # Diagnóstico temporal: nunca registrar credenciales SOL, secretos ni tokens.
-        username = payload.get("username")
-        logger.warning(
-            "SUNAT OAuth request: servicio=%s, endpoint=%s, client_id=%s, "
-            "grant_type=%s, scope=%s, username_presente=%s, "
-            "username_longitud=%s, username_sin_espacios=%s, campos=%s",
-            servicio,
-            token_url,
-            client_id,
-            payload.get("grant_type"),
-            payload.get("scope"),
-            username is not None,
-            len(username) if username is not None else 0,
-            not any(character.isspace() for character in username)
-            if username is not None else True,
-            ",".join(sorted(payload.keys())),
-        )
+        logger.debug("SUNAT OAuth request: servicio=%s", servicio)
         try:
             response = requests.post(
                 token_url,
@@ -274,6 +258,7 @@ class SunatOAuthService:
                     "Accept": "application/json",
                 },
                 timeout=(5, 20),
+                allow_redirects=False,
             )
         except requests.RequestException as error:
             raise SunatOAuthError(

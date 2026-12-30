@@ -119,9 +119,40 @@ La pantalla permite seleccionar una empresa activa, guardar su configuración SU
 - Tras una autenticación válida se guardan las tres credenciales cifradas para los servicios SIRE/GRE/CPE y se invalidan los tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. El inicio de sesión no descifra el secreto anterior.
 - La variable `SECRET_ENCRYPTION_KEY` debe ser una clave Fernet válida: se verifica antes de autenticar, ya que los servicios posteriores dependen de credenciales cifradas. Si la clave original no está disponible, respalda la base y vuelve a autenticar cada empresa con sus tres credenciales después de configurar una clave válida. No se modifica el esquema de MySQL.
 
-El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Para cambiar la dirección sin modificar código, define la variable de entorno `SYSCONTABLE_API_URL` antes de iniciar la aplicación. Por ejemplo, en PowerShell:
+El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Solo se admiten direcciones loopback (127.0.0.1, localhost o [::1]); para cambiar el puerto, ajusta `API_PORT` en el backend y `SYSCONTABLE_API_URL` en el escritorio. Por ejemplo, en PowerShell:
 
 `$env:SYSCONTABLE_API_URL = "http://127.0.0.1:8000"`
+
+### Seguridad de la API local
+
+El escritorio y el backend comparten automáticamente una credencial aleatoria
+separada de SUNAT y MySQL, almacenada en el perfil del usuario
+(`%LOCALAPPDATA%\Syscontable\security\local-api.key` en Windows).
+No hay que modificar el archivo .env ni ingresar nuevos datos en la interfaz.
+No copiar, compartir, mostrar o versionar esta credencial. No protege frente a
+programas maliciosos ejecutados con la misma cuenta de Windows; se mantiene
+el modelo local de una cuenta de sistema operativo con acceso a sus empresas.
+
+Las llamadas directas a la API desde scripts necesitan el encabezado
+`X-Syscontable-Key`. La consulta GET de health sigue disponible sin credencial.
+Para diagnóstico en PowerShell (sin imprimir la clave):
+
+```powershell
+$keyFile = Join-Path $env:LOCALAPPDATA "Syscontable\security\local-api.key"
+$headers = @{ "X-Syscontable-Key" = (Get-Content $keyFile -Raw).Trim() }
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/empresas/" -Headers $headers
+Remove-Variable headers
+```
+
+La API no expone trazas de depuración y SQLAlchemy oculta los valores de los
+parámetros en los logs. Se recomienda `APP_DEBUG=false` en equipos instalados.
+Las consultas SIRE usan una lista explícita de rutas GET oficiales; tanto la
+aceptación real como la carga TUS están bloqueadas también en el transporte.
+La autenticación OAuth y la consulta CPE mantienen sus peticiones requeridas.
+Estas medidas no cambian el esquema de MySQL, los datos cifrados existentes ni
+los formatos contables. La credencial de API local no reemplaza una futura
+autorización por usuarios/roles ni una auditoría integral de seguridad.
+
 
 ## Consulta de períodos SIRE (RVIE / RCE)
 
@@ -132,8 +163,7 @@ Aceptar, complementar, reemplazar o presentar registros ante SUNAT no se
 ejecuta desde Syscontable: el bloqueo se aplica en la interfaz, cliente y API
 (HTTP 403). Las variables SIRE_ENVIO_HABILITADO y SIRE_CARGA_HABILITADA se
 conservan por compatibilidad, pero ni siquiera con ambas en true habilitan
-envíos. El código de transporte anterior queda para ensayos simulados y una
-etapa futura autorizada por el usuario.
+envíos. El transporte de escritura real está bloqueado también en el servicio; los contratos históricos quedan únicamente para ensayos simulados.
 
 Con una sesión SUNAT activa, abre **SIRE · RVIE / RCE** en el menú principal.
 Selecciona el Registro de Ventas (RVIE) o el Registro de Compras (RCE) y pulsa

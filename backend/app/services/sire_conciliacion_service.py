@@ -16,7 +16,7 @@ from zipfile import BadZipFile, ZipFile, is_zipfile
 from sqlalchemy import select
 
 from backend.app.models.comprobante import Comprobante
-from backend.app.services.sunat_api_service import SunatApiError, SunatApiService
+from backend.app.services.sunat_api_service import SunatApiError, SunatApiService, validar_consulta_sire
 
 MAX_ARCHIVO = 20 * 1024 * 1024
 MAX_FILAS = 20000
@@ -404,6 +404,7 @@ class SireConciliacionService(SunatApiService):
         return {"ticket": ticket, "estado": estado, "listo": True}, archivos
 
     def _request_binary(self, empresa_id, url, token, params, limite):
+        validar_consulta_sire("GET", url)
         if limite <= 0:
             raise ValueError("La descarga supera 20 MB.")
         for intento in range(2):

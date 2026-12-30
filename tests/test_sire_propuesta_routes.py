@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_api_client import LocalTestClient
 from backend.app.main import app
 from backend.app.core.database import get_db
 from backend.app.services.sunat_api_service import SunatApiError
@@ -9,7 +9,7 @@ from backend.app.services.sunat_api_service import SunatApiError
 
 class SireRoutesTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = LocalTestClient(app)
         app.dependency_overrides[get_db] = lambda: Mock()
         self.path = "/api/v1/empresas/7/sunat/sire/rvie/202611/propuesta"
 

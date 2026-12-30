@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from backend.app.services.sire_tus import metadata, cargar_zip_propuesta, URL
+from tests.sire_tus_simulado import simular_carga_zip
 from backend.app.services.sunat_api_service import SunatApiError
 from tests.test_sire_conciliacion_service import zip_txt, RUC, PERIODO, TICKET
 
@@ -20,8 +21,19 @@ class TusTests(unittest.TestCase):
         self.http.patch.return_value.json.return_value = {"numTicket": TICKET}
 
     def carga(self):
-        return cargar_zip_propuesta("mock-token", RUC, "rce", PERIODO, "REEMPLAZAR",
+        return simular_carga_zip("mock-token", RUC, "rce", PERIODO, "REEMPLAZAR",
                                      self.nombre, self.data, http=self.http)
+
+    @patch("requests.Session.request")
+    def test_transporte_productivo_bloqueado(self, request):
+        for adapter in (None, requests, self.http):
+            with self.subTest(adapter=type(adapter).__name__), self.assertRaises(SunatApiError) as ctx:
+                cargar_zip_propuesta("mock-token", RUC, "rce", PERIODO, "REEMPLAZAR",
+                                     self.nombre, self.data, http=adapter)
+            self.assertEqual(ctx.exception.status_code, 403)
+        request.assert_not_called()
+        self.http.post.assert_not_called()
+        self.http.patch.assert_not_called()
 
     def test_metadatos_procesos_distintos(self):
         for libro, accion, proceso in (("rvie", "REEMPLAZAR", "3"), ("rce", "REEMPLAZAR", "61"),

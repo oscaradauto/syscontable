@@ -49,6 +49,15 @@ class OperacionesTests(unittest.TestCase):
         self.habilitar.start()
         self.addCleanup(self.habilitar.stop)
 
+    @patch("requests.Session.request")
+    def test_aceptacion_real_bloqueada_en_transporte(self, request):
+        from backend.app.services.sire_operacion_service import _solicitar_aceptacion
+        from backend.app.services.sunat_api_service import SunatApiError
+        with self.assertRaises(SunatApiError) as ctx:
+            _solicitar_aceptacion("https://api-sire.sunat.gob.pe")
+        self.assertEqual(ctx.exception.status_code, 403)
+        request.assert_not_called()
+
     def _solo_transporte_simulado(self):
         # Solo para ensayar el transporte histórico con requests/TUS simulados.
         # Ninguna configuración real puede levantar el bloqueo de esta rama.
@@ -64,7 +73,7 @@ class OperacionesTests(unittest.TestCase):
     def confirmar(self, op):
         return self.service.ejecutar(7, op["libro"], PER, op["id"], op["confirmacion"], op["huella"])
 
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_preparar_revisar_y_bloqueo_por_defecto(self, post):
         op = self.preparar_listo()
         self.assertEqual(op["estado"], "LISTO")
@@ -78,7 +87,7 @@ class OperacionesTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             self.service.eventos(8, "rvie", PER, op["id"])
 
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_acepta_rvie_una_vez_y_seguimiento(self, post):
         self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
@@ -100,7 +109,7 @@ class OperacionesTests(unittest.TestCase):
         self.service._request_json.return_value["registros"][0]["codProceso"] = "2"
         self.assertEqual(self.service.seguimiento(7, "rvie", PER, op["id"])["estado"], "TERMINADO_VERIFICAR")
 
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_rce_resultado_incierto_y_sin_reintentos(self, post):
         self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
@@ -115,7 +124,7 @@ class OperacionesTests(unittest.TestCase):
             self.service.preparar(7, "rce", PER, "ACEPTAR")
         post.assert_called_once()
 
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_validacion_de_estado_huella_y_vencimiento(self, post):
         self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
@@ -136,7 +145,7 @@ class OperacionesTests(unittest.TestCase):
             self.confirmar(op)
         post.assert_not_called()
 
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_dos_revisiones_compiten_por_un_solo_envio(self, post):
         self._solo_transporte_simulado()
         settings.SIRE_ENVIO_HABILITADO = True
@@ -242,7 +251,7 @@ class OperacionesTests(unittest.TestCase):
         carga.assert_called_once()
 
     @patch("backend.app.services.sire_operacion_service.cargar_zip_propuesta")
-    @patch("backend.app.services.sire_operacion_service.requests.post")
+    @patch("backend.app.services.sire_operacion_service._solicitar_aceptacion")
     def test_rama_bloquea_todas_las_acciones_aun_con_ambas_banderas_true(self, post, carga):
         with patch.object(settings, "SIRE_ENVIO_HABILITADO", True), \
              patch.object(settings, "SIRE_CARGA_HABILITADA", True):

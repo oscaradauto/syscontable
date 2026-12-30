@@ -1,4 +1,5 @@
 from typing import Any, Literal
+import re
 
 import requests
 from sqlalchemy.orm import Session
@@ -20,6 +21,25 @@ class SunatApiError(RuntimeError):
         self.status_code = status_code
         self.error_codes = tuple(error_codes)
         self.upstream_status = upstream_status
+
+
+# Allow-list de los endpoints de consulta ya usados por SIRE. No se permite
+# enviar cuerpos, aceptar propuestas, subir archivos ni presentar libros.
+_SIRE_READ_PATHS = (
+    r"rvierce/padron/web/omisos/(?:140000|080000)/periodos",
+    r"rvie/propuesta/web/propuesta/[0-9]{6}/(?:exportapropuesta|exportarpropuesta)",
+    r"rce/propuesta/web/propuesta/[0-9]{6}/exportacioncomprobantepropuesta",
+    r"rvierce/gestionlibro/web/registroslibros/descarga",
+    r"rce/ajustesposteriores/web/ajustesposteriores/[0-9]{6}/solicitardescarga",
+    r"rvierce/gestionprocesosmasivos/web/masivo/(?:consultaestadotickets|archivoreporte)",
+)
+_SIRE_READ_URL = re.compile(re.escape(SUNAT_SIRE_API_URL + "/v1/contribuyente/migeigv/libros/")
+                            + "(?:" + "|".join(_SIRE_READ_PATHS) + ")")
+
+
+def validar_consulta_sire(method: str, url: str, body=None):
+    if method != "GET" or body is not None or not _SIRE_READ_URL.fullmatch(url):
+        raise SunatApiError("Operación SIRE bloqueada. Solo se permiten consultas oficiales.", 403)
 
 
 class SunatApiService:
@@ -89,6 +109,12 @@ class SunatApiService:
         params: dict | None = None,
         json: dict | None = None,
     ) -> dict | list:
+        if servicio == "sire":
+            validar_consulta_sire(method, url, json)
+        elif (servicio != "consulta_cpe" or method != "POST" or not re.fullmatch(
+                re.escape(SUNAT_CPE_API_URL + "/v1/contribuyente/contribuyentes/")
+                + r"[0-9]{11}/validarcomprobante", url)):
+            raise SunatApiError("Operación SUNAT no autorizada.", 403)
         # Reintenta una sola vez ante token vencido o revocado.
         for attempt in range(2):
             token_value = access_token

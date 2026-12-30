@@ -249,7 +249,7 @@ class DescargaTests(unittest.TestCase):
         b.status_code = 200
         b.iter_content.return_value = [body]
         request.side_effect = [a,b,b]
-        self.assertEqual(self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/test","token",{},10000),body)
+        self.assertEqual(self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/v1/contribuyente/migeigv/libros/rvierce/gestionprocesosmasivos/web/masivo/archivoreporte","token",{},10000),body)
         self.svc.oauth.obtener_token.assert_called_with(7, "sire", force_refresh=True)
         with self.assertRaises(ValueError):
-            self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/test","token",{},10)
+            self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/v1/contribuyente/migeigv/libros/rvierce/gestionprocesosmasivos/web/masivo/archivoreporte","token",{},10)

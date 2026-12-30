@@ -58,9 +58,9 @@ class SchemaUpgradeTests(unittest.TestCase):
 
 class PackagedHealthTests(unittest.TestCase):
     def test_only_packaged_backend_reports_version(self):
-        from fastapi.testclient import TestClient
+        from tests.local_api_client import LocalTestClient
         from backend.app.main import app
-        client = TestClient(app)
+        client = LocalTestClient(app)
         self.assertNotIn("packaged_version", client.get("/api/v1/health").json())
         app.state.packaged_version = "1.0.4"
         try:

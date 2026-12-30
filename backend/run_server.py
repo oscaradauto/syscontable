@@ -5,6 +5,7 @@ import uvicorn
 
 from backend.app.main import app
 from backend.app.core.config import settings
+from backend.app.core.local_auth import LOOPBACK_HOSTS
 from backend.app.core.schema_upgrade import (
     SchemaUpgradeError, migration_head, upgrade_database,
 )
@@ -30,7 +31,10 @@ def main():
             return 0
         from desktop.app.version import VERSION
         app.state.packaged_version = VERSION
-    uvicorn.run(app, host=settings.API_HOST, port=settings.API_PORT, log_level="info")
+    if settings.API_HOST not in LOOPBACK_HOSTS:
+        print("API_HOST debe ser una dirección local (127.0.0.1, localhost o ::1).", file=sys.stderr)
+        return 1
+    uvicorn.run(app, host=settings.API_HOST, port=settings.API_PORT, log_level="info", proxy_headers=False)
     return 0
 
 

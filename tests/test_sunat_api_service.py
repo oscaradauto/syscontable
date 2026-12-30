@@ -126,6 +126,25 @@ class SunatApiServiceTests(unittest.TestCase):
         self.assertIn("1139", str(ctx.exception))
         self.assertNotIn("token-inicial", str(ctx.exception))
 
+    @patch("backend.app.services.sunat_api_service.requests.request")
+    def test_sire_bloquea_mutaciones_destinos_ajenos_y_cuerpos(self, request):
+        from backend.app.services.sunat_api_service import SUNAT_SIRE_API_URL
+        base = SUNAT_SIRE_API_URL + "/v1/contribuyente/migeigv/libros"
+        consulta = base + "/rvierce/padron/web/omisos/140000/periodos"
+        for method, url, body in (
+            ("POST", consulta, {}),
+            ("PATCH", consulta, None),
+            ("GET", consulta, {"dato": "local"}),
+            ("GET", base + "/rvie/propuesta/web/propuesta/202611/aceptapropuesta", None),
+            ("GET", "https://example.com/consulta", None),
+            ("GET", consulta + "?malicioso=1", None),
+        ):
+            with self.subTest(method=method, url=url), self.assertRaises(SunatApiError) as ctx:
+                self.service._request_json(7, "sire", method, url, "falso", json=body)
+            self.assertEqual(ctx.exception.status_code, 403)
+        request.assert_not_called()
+        self.assertEqual(self.service.oauth.calls, [])
+
     def test_schema_cpe_valida_datos_y_fecha(self):
         data = SunatCpeValidationInput.model_validate({
             "numRuc": "20987654321",
