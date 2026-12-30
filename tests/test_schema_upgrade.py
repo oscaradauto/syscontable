@@ -25,7 +25,7 @@ class SchemaUpgradeTests(unittest.TestCase):
             return revision, upgrade
 
     def test_chain_has_expected_head(self):
-        self.assertEqual(migration_head(), "a6c2e9b4d710")
+        self.assertEqual(migration_head(), "b7c3e19a5420")
 
     def test_cpe_migration_adds_table_without_modifying_existing_rows(self):
         from importlib import import_module

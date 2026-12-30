@@ -652,3 +652,36 @@ Se retomará si se confirma un mecanismo de autenticación y consulta directa
 que permita mostrar los mensajes de la empresa en Syscontable. Mientras tanto,
 la consulta se realiza en el portal SOL oficial. No se conservan credenciales
 SOL adicionales en el escritorio para un visor web.
+
+### Fase 2: plan contable y clasificación local
+
+- En la sesión de la empresa, abre **Plan contable**. Crea cuentas manualmente o
+  carga el catálogo inicial (selección parcial y orientativa de PCGE 2019, no un
+  catálogo certificado ni completo). El contador puede ampliar y corregir sus
+  denominaciones. Fuente: [MEF PCGE 2019](https://www.mef.gob.pe/contenidos/conta_publ/pcge/PCGE_2019.pdf).
+- **Plantilla CSV** genera un ejemplo editable con `codigo,nombre,imputable,activa`
+  (1/0 para los dos últimos campos). La importación agrega todas las cuentas
+  o rechaza el lote sin sobrescribir las existentes. Las cuentas de más de
+  dos dígitos requieren su superior inmediato como agrupación. Solo cuentas
+  activas e imputables pueden asignarse. Una cuenta utilizada no se puede
+  desactivar ni convertir en grupo mientras mantenga clasificaciones.
+- Desde SIRE → período → **Ver y descargar propuesta SUNAT** / **Ver y descargar
+  comprobantes**, el detalle interpretado muestra la cuenta. Selecciona una o
+  varias filas de la página (Ctrl/clic o Shift/clic), o abre una fila con doble
+  clic. Elige la cuenta, confirma y se guarda en MySQL. Puedes cambiarla o quitarla
+  con la misma acción. El TXT original queda intacto y el Excel incluye los
+  códigos recuperados de MySQL.
+- **Comprobantes → Ver comprobantes registrados** permite consultar compras o
+  ventas locales de un período tributario explícito y reutilizar la misma
+  clasificación. Los registros sin período asignado no se incluyen. La identidad
+  utiliza empresa, libro, período, tipo, serie, número y, para compras, documento
+  del proveedor; no depende del CAR. No se asigna a identidades duplicadas o
+  rangos ambiguos. Si el archivo no se puede interpretar, permanece disponible
+  para consulta/exportación sin asignar cuentas.
+- La cuenta es **una clasificación principal preparatoria**, no un asiento
+  contable, ni un desglose por productos/servicios. No se genera Libro Diario,
+  ni se importan automáticamente comprobantes de SUNAT, ni se ejecutan envíos.
+- Actualización de desarrollo: `python -m alembic upgrade head` (revisión
+  `b7c3e19a5420`). Crea únicamente `cuentas_contables` y
+  `clasificaciones_contables`; no cambia los comprobantes existentes.
+  El instalador ya incluye el mecanismo de upgrade de Alembic.

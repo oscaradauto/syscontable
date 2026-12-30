@@ -6,4 +6,6 @@ from backend.app.models.comprobante import Comprobante
 
 from backend.app.models.sire_operacion import SireOperacion, SireEvento
 
-__all__ = ["Base", "Empresa", "EmpresaSunat", "EmpresaSunatCpe", "Comprobante", "SireOperacion", "SireEvento"]
+from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
+
+__all__ = ["Base", "Empresa", "EmpresaSunat", "EmpresaSunatCpe", "Comprobante", "SireOperacion", "SireEvento", "CuentaContable", "ClasificacionContable"]

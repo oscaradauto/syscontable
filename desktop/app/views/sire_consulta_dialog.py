@@ -5,12 +5,64 @@ from zipfile import is_zipfile
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
-                               QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QLineEdit, QMessageBox, QDialogButtonBox)
 
 from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_excel, guardar_txts,
                                                 resumen_totales)
 
+from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
+from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.views.plan_contable_view import abrir_plan_contable
+
 POR_PAGINA = 150
+
+
+class _ElegirCuenta(QDialog):
+    def __init__(self, parent, cuentas, cantidad, anterior=None):
+        super().__init__(parent)
+        self.setWindowTitle("Asignar cuenta contable")
+        self.resize(560, 230)
+        self.cuentas = cuentas
+        layout = QVBoxLayout(self)
+        info = QLabel(f"{cantidad} comprobante(s) seleccionado(s). Solo se modifica la clasificación local.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Buscar cuenta por código o nombre")
+        layout.addWidget(self.search)
+        self.combo = QComboBox()
+        self.combo.setMinimumContentsLength(25)
+        layout.addWidget(self.combo)
+        self.actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setText("Guardar cuenta")
+        self.actions.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.actions.accepted.connect(self.accept)
+        self.actions.rejected.connect(self.reject)
+        layout.addWidget(self.actions)
+        self.search.textChanged.connect(self._filter)
+        self.combo.currentIndexChanged.connect(self._selection)
+        self._filter()
+        if anterior:
+            i = self.combo.findData(anterior)
+            if i >= 0:
+                self.combo.setCurrentIndex(i)
+
+    def _filter(self, *_):
+        q = self.search.text().strip().casefold()
+        self.combo.clear()
+        if not q:
+            self.combo.addItem("Sin cuenta (quitar clasificación)", "")
+        for c in self.cuentas:
+            if c["activa"] and c["imputable"] and q in (c["codigo"] + " " + c["nombre"]).casefold():
+                self.combo.addItem(c["codigo"] + " · " + c["nombre"], c["codigo"])
+        # No seleccionar automáticamente la primera opción si hay varias cuentas.
+        self.combo.setCurrentIndex(-1)
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
+
+    def _selection(self, *_):
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setEnabled(self.combo.currentIndex() >= 0)
+
 
 
 class _ExportSignals(QObject):
@@ -35,9 +87,13 @@ class _ExportTask(QRunnable):
 
 
 class SireConsultaDialog(QDialog):
-    def __init__(self, consulta, parent=None, *, mostrar_zip=True):
+    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None):
         super().__init__(parent)
         self.consulta = consulta
+        self.api, self.empresa_id = api, empresa_id
+        self._catalogo = []
+        self._cuentas_cargadas = False
+        self._identidades = identidades_elegibles(consulta.libro, consulta.documentos or [])
         self._task = None
         self._page = 0
         self.setWindowTitle(f"{consulta.libro.upper()} · {consulta.periodo} · {consulta.origen}")
@@ -47,7 +103,7 @@ class SireConsultaDialog(QDialog):
         title = QLabel(f"{consulta.libro.upper()} · {consulta.periodo[:4]}/{consulta.periodo[4:]} · {consulta.origen}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        info = QLabel(f"RUC: {consulta.ruc or 'no informado'} · Ticket: {consulta.ticket or 'archivo local'}")
+        info = QLabel(f"RUC: {consulta.ruc or 'no informado'}" + (f" · Ticket: {consulta.ticket or 'archivo local'}" if consulta.origen != "COMPROBANTES LOCALES" else ""))
         info.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(info)
         self.summary = QLabel()
@@ -66,6 +122,8 @@ class SireConsultaDialog(QDialog):
         self.table = QTableWidget()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.itemSelectionChanged.connect(self._habilitar_asignacion)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
         self.table.itemDoubleClicked.connect(self._detalle)
@@ -85,6 +143,18 @@ class SireConsultaDialog(QDialog):
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
+        cuentas = QHBoxLayout()
+        self.plan_button = QPushButton("Plan contable")
+        self.plan_button.clicked.connect(self._plan)
+        self.recargar_cuentas = QPushButton("Actualizar cuentas")
+        self.recargar_cuentas.clicked.connect(self._cargar_cuentas)
+        self.asignar_button = QPushButton("Asignar cuenta a selección")
+        self.asignar_button.clicked.connect(self._asignar_seleccion)
+        for button in (self.plan_button, self.recargar_cuentas, self.asignar_button):
+            button.setVisible(bool(self.api is not None and self.empresa_id is not None and consulta.documentos))
+            cuentas.addWidget(button)
+        cuentas.addStretch()
+        layout.addLayout(cuentas)
         controls = QHBoxLayout()
         self.txt_button = QPushButton("Guardar TXT original" if len(consulta.archivos) <= 1 else "Guardar TXT originales")
         self.txt_button.clicked.connect(self._guardar_txt)
@@ -106,6 +176,88 @@ class SireConsultaDialog(QDialog):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self._render()
+        if self.api is not None and self.empresa_id is not None and consulta.documentos:
+            self._cargar_cuentas()
+
+    def _aplicar_cuentas(self, result):
+        c = self.consulta
+        if (not isinstance(result, dict) or result.get("ruc") != c.ruc
+                or result.get("periodo") != c.periodo or result.get("libro") != c.libro
+                or not isinstance(result.get("cuentas"), list) or not isinstance(result.get("clasificaciones"), list)):
+            raise ValueError("La respuesta no corresponde a la consulta actual.")
+        mapa = {identidad_documento(c.libro, d): d["cuenta"] for d in result["clasificaciones"]}
+        self._catalogo = result["cuentas"]
+        for key, d in zip(self._identidades, c.documentos):
+            d["cuenta_contable"] = mapa.get(key, "") if key is not None else ""
+        self._cuentas_cargadas = True
+        c.clasificaciones_consultadas = True
+        self._resumen()
+        self._render()
+
+    def _cargar_cuentas(self):
+        if self._task or not self.consulta.documentos:
+            return
+        try:
+            self._aplicar_cuentas(self.api.consultar_clasificaciones(
+                self.empresa_id, self.consulta.libro, self.consulta.periodo))
+            self.message.setText("Selecciona una o varias filas de la página o abre su detalle para asignar una cuenta.")
+        except (SunatApiError, ValueError) as exc:
+            self._cuentas_cargadas = False
+            self.consulta.clasificaciones_consultadas = False
+            for d in self.consulta.documentos:
+                d["cuenta_contable"] = ""
+            self._resumen()
+            self._render()
+            self.message.setText("No se pudieron consultar las cuentas guardadas: " + str(exc))
+
+    def _plan(self):
+        if self._task:
+            return
+        abrir_plan_contable(self, self.empresa_id, self.api)
+        self._cargar_cuentas()
+
+    def _filas_seleccionadas(self):
+        if not self.selector.currentData() == -1:
+            return []
+        return sorted({self._page * POR_PAGINA + ix.row() for ix in self.table.selectionModel().selectedRows()})
+
+    def _habilitar_asignacion(self):
+        if not hasattr(self, "asignar_button"):
+            return
+        normalizado = self.selector.currentData() == -1
+        self.asignar_button.setVisible(bool(self.api is not None and self.empresa_id is not None
+                                             and self.consulta.documentos and normalizado))
+        rows = self._filas_seleccionadas()
+        self.asignar_button.setEnabled(bool(self._cuentas_cargadas and not self._task and rows
+                                            and all(self._identidades[i] is not None for i in rows)
+                                            and (any(c["activa"] and c["imputable"] for c in self._catalogo)
+                                                 or any(self.consulta.documentos[i]["cuenta_contable"] for i in rows))))
+
+    def _asignar_seleccion(self):
+        self._asignar(self._filas_seleccionadas())
+
+    def _asignar(self, indices, parent=None):
+        if not self._cuentas_cargadas or self._task or not indices or any(self._identidades[i] is None for i in indices):
+            return False
+        dialog = _ElegirCuenta(parent or self, self._catalogo, len(indices),
+                               self.consulta.documentos[indices[0]]["cuenta_contable"] if len(indices) == 1 else None)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.combo.currentIndex() < 0:
+            return False
+        cuenta = dialog.combo.currentData() or None
+        if QMessageBox.question(parent or self, "Confirmar clasificación local",
+                f"{'Asignar la cuenta ' + cuenta if cuenta else 'Quitar la cuenta'} en {len(indices)} comprobante(s). "
+                "Se reemplazará la clasificación anterior. ¿Continuar?") != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self.api.asignar_cuenta(self.empresa_id, self.consulta.libro, self.consulta.periodo,
+                [documento_desde_identidad(self._identidades[i]) for i in indices], cuenta)
+            self._aplicar_cuentas(result)
+        except (SunatApiError, ValueError) as exc:
+            self._cargar_cuentas()
+            QMessageBox.warning(parent or self, "Clasificación contable", str(exc))
+            return False
+        self.message.setText(f"Clasificación guardada en MySQL para {len(indices)} comprobante(s). Sin cambios en SUNAT.")
+        return True
 
     def _resumen(self):
         c = self.consulta
@@ -118,7 +270,18 @@ class SireConsultaDialog(QDialog):
                     return f"{g[i]:,.2f}" if g[i+3] < g[0] else "no informado"
                 texto.append(f"{moneda}: {g[0]} · Base {importe(1)} · IGV {importe(2)} · Total {importe(3)}"
                              + (f" · Sin base/IGV/total: {g[4]}/{g[5]}/{g[6]}" if any(g[4:]) else ""))
-            texto.append("Importes del archivo, sin conversión. Cuenta contable: completar en Excel; no se guarda en MySQL.")
+            if self.api is not None:
+                if self._cuentas_cargadas:
+                    clasificados = sum(bool(d["cuenta_contable"]) for d in c.documentos)
+                    ambiguos = sum(k is None for k in self._identidades)
+                    texto.append(f"Cuenta principal: {clasificados} clasificados · {len(c.documentos)-clasificados} sin cuenta"
+                                 + (f" · {ambiguos} identidades no asignables" if ambiguos else "")
+                                 + ". Clasificación local; no es un asiento.")
+                else:
+                    texto.append("Clasificación en MySQL todavía no consultada.")
+            else:
+                texto.append("Cuenta contable: completar en Excel; no se guarda en MySQL.")
+            texto.append("Importes de origen, sin conversión.")
         self.summary.setText("\n".join(texto))
 
     def _cambiar_vista(self, *_):
@@ -145,6 +308,7 @@ class SireConsultaDialog(QDialog):
         headers, filas, normalizado = self._vista()
         inicio = self._page * POR_PAGINA
         pagina = filas[inicio:inicio+POR_PAGINA]
+        self.table.clearSelection()
         self.table.clear()
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(list(headers))
@@ -165,10 +329,20 @@ class SireConsultaDialog(QDialog):
         self.next.setVisible(len(filas) > POR_PAGINA)
         self.previous.setEnabled(self._page > 0)
         self.next.setEnabled(inicio + POR_PAGINA < len(filas))
+        if normalizado:
+            # La cuenta se ve junto a la identidad sin desplazamiento horizontal.
+            header = self.table.horizontalHeader()
+            header.moveSection(header.visualIndex(CAMPOS.index("cuenta_contable")), 5)
+        else:
+            header = self.table.horizontalHeader()
+            for logical in range(len(headers)):
+                header.moveSection(header.visualIndex(logical), logical)
+        self._habilitar_asignacion()
 
     def _detalle(self, item):
         headers, filas, normalizado = self._vista()
-        fila = filas[self._page * POR_PAGINA + item.row()]
+        index = self._page * POR_PAGINA + item.row()
+        fila = filas[index]
         valores = [(" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS] if normalizado else fila
         dialog = QDialog(self)
         dialog.setWindowTitle("Detalle de comprobante" if normalizado else "Detalle de fila TXT")
@@ -178,6 +352,14 @@ class SireConsultaDialog(QDialog):
         detalle.setReadOnly(True)
         detalle.setPlainText("\n".join(f"{k}: {v if v is not None and v != '' else '—'}" for k, v in zip(headers, valores)))
         layout.addWidget(detalle)
+        if normalizado and self.api is not None and self._cuentas_cargadas and self._identidades[index] is not None:
+            if any(c["activa"] and c["imputable"] for c in self._catalogo) or fila["cuenta_contable"]:
+                asignar = QPushButton("Asignar / cambiar cuenta")
+                def cambiar():
+                    if self._asignar([index], dialog):
+                        dialog.accept()
+                asignar.clicked.connect(cambiar)
+                layout.addWidget(asignar)
         cerrar = QPushButton("Cerrar")
         cerrar.clicked.connect(dialog.accept)
         layout.addWidget(cerrar)
@@ -185,7 +367,7 @@ class SireConsultaDialog(QDialog):
 
     def _nombre(self):
         c = self.consulta
-        return f"{c.libro.upper()}_{c.periodo}_{'presentado' if c.origen == 'REGISTRO PRESENTADO' else 'propuesta'}"
+        return f"{c.libro.upper()}_{c.periodo}_" + ("local" if c.origen == "COMPROBANTES LOCALES" else "presentado" if c.origen == "REGISTRO PRESENTADO" else "propuesta")
 
     def _guardar_txt(self):
         if self._task or not self.consulta.archivos:
@@ -228,7 +410,7 @@ class SireConsultaDialog(QDialog):
         self._task = _ExportTask(path, self.consulta)
         self._task.signals.terminado.connect(self._excel_terminado)
         self.message.setText("Generando Excel de todos los comprobantes, no solo de la página visible...")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button):
             button.setEnabled(False)
         QThreadPool.globalInstance().start(self._task)
 
@@ -236,8 +418,9 @@ class SireConsultaDialog(QDialog):
     def _excel_terminado(self, error):
         self._task = None
         self.message.setText(f"No se pudo exportar: {error}" if error else "Excel guardado. No se modificaron MySQL ni SUNAT.")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button):
             button.setEnabled(True)
+        self._habilitar_asignacion()
 
     def reject(self):
         if not self._task:

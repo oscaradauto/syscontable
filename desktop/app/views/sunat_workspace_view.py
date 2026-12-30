@@ -15,6 +15,7 @@ from desktop.app.views.cpe_view import CpeView
 from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.sire_periodos_view import SirePeriodosView
+from desktop.app.views.plan_contable_view import PlanContableView
 from desktop.app.version import VERSION
 
 
@@ -110,7 +111,8 @@ class SunatWorkspaceView(QWidget):
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
             ("▤   Comprobantes", 3),
-            ("↻   Actualizar sistema", 4),
+            ("▤   Plan contable", 4),
+            ("↻   Actualizar sistema", 5),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -154,6 +156,8 @@ class SunatWorkspaceView(QWidget):
         )
         self.comprobantes_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.comprobantes_view)
+        self.plan_contable_view = PlanContableView(self.empresa_id, self.api)
+        self.pages.addWidget(self.plan_contable_view)
         self.update_view = UpdateView()
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)

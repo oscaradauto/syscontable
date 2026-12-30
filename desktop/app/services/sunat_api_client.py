@@ -79,6 +79,25 @@ class SunatApiClient:
             )
         return data
 
+    def listar_cuentas(self, empresa_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/plan-contable")
+
+    def agregar_cuentas(self, empresa_id, cuentas):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable", json={"cuentas": cuentas})
+
+    def editar_cuenta(self, empresa_id, cuenta):
+        return self._request("PUT", f"/api/v1/empresas/{empresa_id}/plan-contable/{cuenta['codigo']}", json=cuenta)
+
+    def consultar_clasificaciones(self, empresa_id, libro, periodo):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/clasificacion-contable/{libro}/{periodo}")
+
+    def asignar_cuenta(self, empresa_id, libro, periodo, documentos, cuenta):
+        return self._request("PUT", f"/api/v1/empresas/{empresa_id}/clasificacion-contable/{libro}/{periodo}",
+                             json={"documentos": documentos, "cuenta": cuenta})
+
+    def comprobantes_contables(self, empresa_id, libro, periodo):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/comprobantes-contables/{libro}/{periodo}")
+
     def listar_empresas(self) -> list[dict]:
         return self._request(
             "GET",

@@ -806,7 +806,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         except (ValueError, OSError) as exc:
             self.message.setText(f"No se pudo abrir el detalle de la propuesta: {exc}")
             return
-        SireConsultaDialog(consulta, self).exec()
+        SireConsultaDialog(consulta, self, api=self.api, empresa_id=self.empresa_id).exec()
 
     def _filter_rows(self, *_):
         if not self._comparison:
@@ -1183,7 +1183,7 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         except (ValueError, OSError) as exc:
             self.message.setText(f"No se pudo abrir el detalle del registro: {exc}")
             return
-        SireConsultaDialog(consulta, self, mostrar_zip=False).exec()
+        SireConsultaDialog(consulta, self, mostrar_zip=False, api=self.api, empresa_id=self.empresa_id).exec()
 
     def _save(self):
         if self._archivo is None or self._busy:

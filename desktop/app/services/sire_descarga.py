@@ -41,6 +41,7 @@ class ConsultaExportable:
     archivos: tuple[TxtOriginal, ...]
     documentos: list[dict] | None
     aviso: str = ""
+    clasificaciones_consultadas: bool = False
 
 
 def _nombre_seguro(nombre):
@@ -332,7 +333,7 @@ def guardar_excel(path, consulta):
                      ("Período", consulta.periodo), ("Origen", consulta.origen), ("Ticket", consulta.ticket),
                      ("TXT originales", len(consulta.archivos)),
                      ("Comprobantes interpretados", len(consulta.documentos) if consulta.documentos is not None else "No disponible"),
-                     ("Aviso", consulta.aviso), ("Cuenta contable", "Columna local editable en Excel; no se guarda en MySQL."),
+                     ("Aviso", consulta.aviso), ("Cuenta contable", "Clasificación local recuperada de MySQL; editar el Excel no actualiza la base." if consulta.clasificaciones_consultadas else "No se consultaron las clasificaciones de MySQL; los campos vacíos no certifican ausencia de cuenta."),
                      ("Alcance", "Importes informativos del archivo, sin conversión ni certificación fiscal. Incluyen duplicados si existen.")):
             append(ws, (k, v))
         if consulta.documentos is not None:
@@ -360,3 +361,21 @@ def guardar_excel(path, consulta):
         wb.close()
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+
+
+def preparar_consulta_local(result, libro, periodo):
+    """Vista del registro MySQL con período explícito; no es un archivo SIRE."""
+    if (not isinstance(result, dict) or result.get("libro") != libro or result.get("periodo") != periodo
+            or not re.fullmatch(r"[0-9]{11}", str(result.get("ruc", "")))
+            or not isinstance(result.get("documentos"), list)):
+        raise ValueError("La API no devolvió los comprobantes del período solicitado.")
+    docs = []
+    for item in result["documentos"]:
+        d = {k: item.get(k, "") for k in CAMPOS}
+        for k in ("base", "igv", "total"):
+            d[k] = _decimal(d[k])
+        d["observaciones"] = list(d.get("observaciones") or [])
+        docs.append(d)
+    _observar(docs, libro)
+    return ConsultaExportable(libro, periodo, result["ruc"], "COMPROBANTES LOCALES", "", None, (), docs,
+                              "Solo comprobantes registrados en MySQL con el período tributario asignado.")

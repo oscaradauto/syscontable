@@ -27,6 +27,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
     def setUp(self):
         self.api = Mock()
         self.api.listar_empresas.return_value = EMPRESAS
+        self.api.listar_cuentas.return_value = []
         self.api.listar_todas_empresas.return_value = EMPRESAS
         self.api.obtener_configuracion.return_value = {
             "client_id": "client-test", "ambiente": "produccion",
@@ -208,7 +209,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self._login(view, 7)
         workspace = view.workspace
         names = ["Resumen", "SIRE · RVIE / RCE", "Consulta de CPE",
-                 "Comprobantes", "Actualizar sistema"]
+                 "Comprobantes", "Plan contable", "Actualizar sistema"]
         self.assertEqual(len(workspace.nav_buttons), len(names))
         self.assertEqual(workspace.pages.count(), len(names))
         self.assertFalse(hasattr(workspace, "buzon_view"))
@@ -224,7 +225,8 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertIs(workspace.pages.widget(1), workspace.sire_view)
         self.assertIs(workspace.pages.widget(2), workspace.cpe_view)
         self.assertIs(workspace.pages.widget(3), workspace.comprobantes_view)
-        self.assertIs(workspace.pages.widget(4), workspace.update_view)
+        self.assertIs(workspace.pages.widget(4), workspace.plan_contable_view)
+        self.assertIs(workspace.pages.widget(5), workspace.update_view)
         self.assertFalse(any("Guías de remisión" in button.text() for button in workspace.nav_buttons))
         self.assertTrue(all(not field.text() for field in (
             view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))
