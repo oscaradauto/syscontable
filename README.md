@@ -578,63 +578,10 @@ Usa nombres ignorados por Git (por ejemplo, `credenciales.txt`); esto no
 protege archivos previamente rastreados ni nombres arbitrarios. No se
 requieren migraciones ni cambios en la configuración de SIRE/CPE.
 
-### Buzón electrónico SUNAT (portal integrado)
+### Buzón electrónico SUNAT (pendiente)
 
-Después de conectar con SIRE, selecciona **Buzón SUNAT** y pulsa **Abrir Buzón SOL**.
-El portal oficial de SUNAT se abre dentro del escritorio PySide6, mediante
-Qt WebEngine. Cuando aparezca el formulario SOL, pulsa **Completar acceso SOL**.
-Si el formulario coincide con los controles y la URL oficial reconocidos,
-se rellenan RUC, Usuario SOL y Clave SOL; verifica los datos y pulsa **Iniciar
-sesión** en la propia SUNAT. Si el portal cambió o pide verificación adicional,
-el acceso deberá completarse manualmente. No se automatiza el envío del login,
-la lectura, las marcas, las descargas ni ninguna operación tributaria.
-
-Las credenciales SOL ingresadas durante la autenticación SIRE exitosa se
-retienen solo en memoria, por un único intento y hasta 15 minutos. Se eliminan
-las referencias al cerrar el visor, salir de la empresa, vencer el plazo o
-intentar completar el formulario. El Client Secret y los tokens OAuth no se
-entregan a Qt WebEngine. No se guardan contraseñas nuevas, cookies persistentes
-ni historial en la base de datos. Se crea un perfil web privado (sin nombre)
-por sesión, con tráfico restringido a HTTPS de SUNAT y sin aceptación de
-certificados inválidos. Las cargas de archivos están deshabilitadas; un
-adjunto solo se guarda cuando el usuario elige su ubicación. Al terminar,
-usa Salir en SUNAT y cierra el visor: cerrar el visor elimina la sesión
-local pero no certifica la revocación de la sesión en el servidor.
-
-El [enlace oficial de orientación](https://orientacion.sunat.gob.pe/6619-08-buzon-electronico)
-y la [página oficial del Buzón SOL](https://buzon.sunat.gob.pe/) siguen disponibles
-para abrir el navegador externo, sin transferir credenciales ni tokens.
-El permiso «Control de mensajes - alertas» (`/v1/contribuyente/controlmsg`)
-no constituye por sí mismo un contrato de API para consultar el Buzón SOL.
-**Bandeja nativa (consulta experimental):** después de iniciar sesión y abrir
-el Buzón Electrónico dentro del visor, verifica el RUC en el portal. Pulsa
-**Consultar bandeja**, confirma la empresa y elige Notificaciones o Mensajes.
-Pulsa **Consultar**; puedes buscar por asunto y avanzar o retroceder entre
-páginas. Se visualizan asunto, fecha, número de adjuntos y código. Al volver
-al visor se descarta el listado. No se deduce el estado leído/no leído.
-
-Se utiliza exclusivamente el listado GET observado en el portal SOL
-(`listNotiMenPag`, tipos 2 y 1), mediante el marco web de SUNAT autenticado,
-con PySide6 6.8 o superior. Es un servicio web interno observado, no una API
-pública documentada: puede cambiar o exigir parámetros adicionales.
-No se extraen cookies, tokens ni datos de sesión; no hay reintentos automáticos
-ni rutas alternativas si SUNAT rechaza el acceso. El RUC se verifica manualmente
-en el portal antes de consultar porque el listado observado no incluye
-identidad de empresa; si una respuesta incluye otro RUC se rechaza.
-El detalle observado incluye `updateLeido`: no se invoca desde la tabla.
-Para visualizar contenido o descargar adjuntos vuelve al visor SOL; el portal
-puede actualizar el estado de lectura al abrir un mensaje.
-No se sincronizan notificaciones ni adjuntos con MySQL y no se requieren
-migraciones. Las pruebas automatizadas usan datos ficticios y navegación
-simulada; la prueba de acceso, formulario actual, vista del buzón y descargas
-reales debe hacerse en Windows, con una empresa autorizada.
-
-Para desarrollo:
-
-```powershell
-pip install -r requirements-desktop.txt
-python desktop/main.py
-```
-
-PySide6 incluye los módulos Qt WebEngine en sus Addons. La publicación de un
-instalador requiere comprobar además el empaquetado y funcionamiento del visor.
+No se incluye el buzón en el menú ni se abre un navegador integrado.
+Se retomará si se confirma un mecanismo de autenticación y consulta directa
+que permita mostrar los mensajes de la empresa en Syscontable. Mientras tanto,
+la consulta se realiza en el portal SOL oficial. No se conservan credenciales
+SOL adicionales en el escritorio para un visor web.

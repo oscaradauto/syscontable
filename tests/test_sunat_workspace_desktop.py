@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QTabWidget, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QMessageBox
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.sunat_config_view import SunatConfigView
@@ -202,6 +202,34 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertFalse(new_importer.confirm_button.isEnabled())
         self.assertEqual(new_importer._contenido, b"")
         self.assertEqual(new_importer.table.rowCount(), 0)
+
+    def test_menu_sin_buzon_y_navegacion_completa(self):
+        view = self._connection()
+        self._login(view, 7)
+        workspace = view.workspace
+        names = ["Resumen", "SIRE · RVIE / RCE", "Consulta de CPE",
+                 "Guías de remisión", "Comprobantes", "Actualizar sistema"]
+        self.assertEqual(len(workspace.nav_buttons), len(names))
+        self.assertEqual(workspace.pages.count(), len(names))
+        self.assertFalse(hasattr(workspace, "buzon_view"))
+        self.assertFalse(any("Buzón" in label.text()
+                             for label in workspace.pages.widget(0).findChildren(QLabel)))
+        for index, (button, name) in enumerate(zip(workspace.nav_buttons, names)):
+            self.assertIn(name, button.text())
+            button.click()
+            self.assertEqual(workspace.pages.currentIndex(), index)
+            self.assertEqual(button.objectName(), "navActive")
+            self.assertTrue(all(other.objectName() != "navActive"
+                                for other in workspace.nav_buttons if other is not button))
+        self.assertIs(workspace.pages.widget(1), workspace.sire_view)
+        self.assertIs(workspace.pages.widget(2), workspace.cpe_view)
+        self.assertIs(workspace.pages.widget(4), workspace.comprobantes_view)
+        self.assertIs(workspace.pages.widget(5), workspace.update_view)
+        self.assertTrue(all(not field.text() for field in (
+            view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))
+        workspace.logout_button.click()
+        self.assertFalse(hasattr(view, "workspace"))
+        self.assertIs(view.stack.currentWidget(), view.connection_page)
 
     def test_navigation_locked_during_import(self):
         view = self._connection()

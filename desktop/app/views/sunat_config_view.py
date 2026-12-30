@@ -618,7 +618,6 @@ class SunatConfigView(QWidget):
         )
         empresa_label = self.company_combo.currentText()
         if hasattr(self, "workspace"):
-            self.workspace.buzon_view.close_session()
             self.stack.removeWidget(self.workspace)
             self.workspace.deleteLater()
         self.workspace = SunatWorkspaceView(
@@ -627,11 +626,6 @@ class SunatConfigView(QWidget):
             api_client=self.api,
             on_logout=self._return_to_connection,
         )
-        # Solo tras autenticación SIRE válida; se conservan usuario y clave SOL
-        # temporalmente para un único acceso web explícito de este RUC.
-        self.workspace.buzon_view.set_session_credentials(
-            self._selected_ruc(), usuario_sol, clave_sol
-        )
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.session_changed.emit(True)
@@ -639,7 +633,6 @@ class SunatConfigView(QWidget):
     def _return_to_connection(self):
         self.stack.setCurrentWidget(self.connection_page)
         if hasattr(self, "workspace"):
-            self.workspace.buzon_view.close_session()
             self.stack.removeWidget(self.workspace)
             self.workspace.deleteLater()
             del self.workspace

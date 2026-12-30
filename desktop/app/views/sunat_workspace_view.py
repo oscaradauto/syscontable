@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 
 from desktop.app.services.sunat_api_client import SunatApiClient
 from desktop.app.views.cpe_view import CpeView
-from desktop.app.views.buzon_view import BuzonView
 from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.sire_periodos_view import SirePeriodosView
@@ -110,10 +109,9 @@ class SunatWorkspaceView(QWidget):
             ("⌂   Resumen", 0),
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
-            ("✉   Buzón SUNAT", 3),
-            ("⇢   Guías de remisión", 4),
-            ("▤   Comprobantes", 5),
-            ("↻   Actualizar sistema", 6),
+            ("⇢   Guías de remisión", 3),
+            ("▤   Comprobantes", 4),
+            ("↻   Actualizar sistema", 5),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -152,8 +150,6 @@ class SunatWorkspaceView(QWidget):
         self.cpe_view = CpeView(self.empresa_id, self.api)
         self.cpe_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.cpe_view)
-        self.buzon_view = BuzonView(self.empresa_id, self.empresa_label)
-        self.pages.addWidget(self.buzon_view)
         self.pages.addWidget(self._build_gre_page())
         self.comprobantes_view = ComprobanteImportView(
             self.empresa_id, self.empresa_label, api_client=self.api
@@ -216,7 +212,6 @@ class SunatWorkspaceView(QWidget):
         for title, detail in [
             ("SIRE", "Consulta de períodos RVIE y RCE."),
             ("Consulta CPE", "Verificación de validez de comprobantes."),
-            ("Buzón SUNAT", "Consulta dentro del portal SOL integrado."),
             ("GRE", "Guías de remisión electrónica."),
         ]:
             panel, panel_layout = self._panel(title, detail)
@@ -271,6 +266,5 @@ class SunatWorkspaceView(QWidget):
                 self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
             )
             return
-        self.buzon_view.close_session()
         if callable(self.on_logout):
             self.on_logout()
