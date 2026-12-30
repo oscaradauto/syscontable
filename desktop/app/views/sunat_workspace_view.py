@@ -216,7 +216,7 @@ class SunatWorkspaceView(QWidget):
         for title, detail in [
             ("SIRE", "Consulta de períodos RVIE y RCE."),
             ("Consulta CPE", "Verificación de validez de comprobantes."),
-            ("Buzón SUNAT", "Acceso a notificaciones en el portal oficial."),
+            ("Buzón SUNAT", "Consulta dentro del portal SOL integrado."),
             ("GRE", "Guías de remisión electrónica."),
         ]:
             panel, panel_layout = self._panel(title, detail)
@@ -271,5 +271,6 @@ class SunatWorkspaceView(QWidget):
                 self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
             )
             return
+        self.buzon_view.close_session()
         if callable(self.on_logout):
             self.on_logout()

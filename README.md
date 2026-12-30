@@ -578,24 +578,46 @@ Usa nombres ignorados por Git (por ejemplo, `credenciales.txt`); esto no
 protege archivos previamente rastreados ni nombres arbitrarios. No se
 requieren migraciones ni cambios en la configuración de SIRE/CPE.
 
-### Buzón electrónico SUNAT
+### Buzón electrónico SUNAT (portal integrado)
 
-Después de conectar con SIRE, selecciona **Buzón SUNAT** en el menú lateral.
-La pantalla identifica la empresa de trabajo y permite abrir el Buzón SOL
-en el navegador predeterminado, o consultar la página oficial de ayuda.
-Inicia sesión en SOL si corresponde, verifica el RUC de esa sesión antes de
-consultar y cierra la sesión web al terminar. Salir de Syscontable no cierra
-la sesión independiente del navegador.
+Después de conectar con SIRE, selecciona **Buzón SUNAT** y pulsa **Abrir Buzón SOL**.
+El portal oficial de SUNAT se abre dentro del escritorio PySide6, mediante
+Qt WebEngine. Cuando aparezca el formulario SOL, pulsa **Completar acceso SOL**.
+Si el formulario coincide con los controles y la URL oficial reconocidos,
+se rellenan RUC, Usuario SOL y Clave SOL; verifica los datos y pulsa **Iniciar
+sesión** en la propia SUNAT. Si el portal cambió o pide verificación adicional,
+el acceso deberá completarse manualmente. No se automatiza el envío del login,
+la lectura, las marcas, las descargas ni ninguna operación tributaria.
 
-El enlace de acceso procede de la [orientación oficial sobre el Buzón Electrónico](https://orientacion.sunat.gob.pe/6619-08-buzon-electronico).
-La [página oficial del Buzón SOL](https://buzon.sunat.gob.pe/) proporciona una
-ruta alternativa. Los enlaces son HTTPS fijos: no contienen credenciales,
-tokens ni RUC del usuario. No se automatiza el inicio de sesión ni la lectura
-de notificaciones, no se almacenan mensajes o documentos y no se requieren
-migraciones de MySQL. Las consultas y descargas las realiza el usuario en SOL.
+Las credenciales SOL ingresadas durante la autenticación SIRE exitosa se
+retienen solo en memoria, por un único intento y hasta 15 minutos. Se eliminan
+las referencias al cerrar el visor, salir de la empresa, vencer el plazo o
+intentar completar el formulario. El Client Secret y los tokens OAuth no se
+entregan a Qt WebEngine. No se guardan contraseñas nuevas, cookies persistentes
+ni historial en la base de datos. Se crea un perfil web privado (sin nombre)
+por sesión, con tráfico restringido a HTTPS de SUNAT y sin aceptación de
+certificados inválidos. Las cargas de archivos están deshabilitadas; un
+adjunto solo se guarda cuando el usuario elige su ubicación. Al terminar,
+usa Salir en SUNAT y cierra el visor: cerrar el visor elimina la sesión
+local pero no certifica la revocación de la sesión en el servidor.
 
+El [enlace oficial de orientación](https://orientacion.sunat.gob.pe/6619-08-buzon-electronico)
+y la [página oficial del Buzón SOL](https://buzon.sunat.gob.pe/) siguen disponibles
+para abrir el navegador externo, sin transferir credenciales ni tokens.
 El permiso «Control de mensajes - alertas» (`/v1/contribuyente/controlmsg`)
-no se considera por sí solo un contrato de API para listar el Buzón SOL.
-La consulta integrada de mensajes, estados, alertas y adjuntos queda
-pendiente de obtener documentación oficial sobre las operaciones y permisos
-aplicables, así como su validación real.
+no constituye por sí mismo un contrato de API para consultar el Buzón SOL.
+Este acceso integrado es al sitio web oficial, no una API nativa de buzón.
+No se sincronizan notificaciones ni adjuntos con MySQL y no se requieren
+migraciones. Las pruebas automatizadas usan datos ficticios y navegación
+simulada; la prueba de acceso, formulario actual, vista del buzón y descargas
+reales debe hacerse en Windows, con una empresa autorizada.
+
+Para desarrollo:
+
+```powershell
+pip install -r requirements-desktop.txt
+python desktop/main.py
+```
+
+PySide6 incluye los módulos Qt WebEngine en sus Addons. La publicación de un
+instalador requiere comprobar además el empaquetado y funcionamiento del visor.

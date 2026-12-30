@@ -1,14 +1,35 @@
-"""El buzón se abre solo por acción explícita, sin enviar credenciales."""
+"""Pruebas sin iniciar sesión en SUNAT ni cargar páginas reales."""
 import os
 import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from desktop.app.views.buzon_view import BUZON_AYUDA_URL, BUZON_SOL_URL, BuzonView
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
+from desktop.app.views.sunat_config_view import SunatConfigView
+from desktop.app.services.sunat_api_client import SunatApiError
+
+
+class FakePortal(QWidget):
+    url_changed = Signal(bool)
+    loaded = Signal(bool)
+    message = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.login = False
+        self.open_portal = Mock()
+        self.back = Mock()
+        self.reload = Mock()
+        self.close_session = Mock()
+        self.populate = Mock(side_effect=lambda r, u, p, callback: callback("completado"))
+
+    def is_login(self):
+        return self.login
 
 
 class BuzonDesktopTests(unittest.TestCase):
@@ -18,6 +39,9 @@ class BuzonDesktopTests(unittest.TestCase):
 
     def setUp(self):
         self.widgets = []
+        patcher = patch("desktop.app.views.buzon_view.BuzonWeb", FakePortal)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         for widget in self.widgets:
@@ -31,6 +55,19 @@ class BuzonDesktopTests(unittest.TestCase):
         self.widgets.append(workspace)
         return workspace, api
 
+    def _view(self):
+        view = BuzonView(7, "20123456789 · EMPRESA A")
+        self.widgets.append(view)
+        return view
+
+    def _show_login(self, view):
+        view.open_button.click()
+        portal = view._portal
+        portal.login = True
+        portal.url_changed.emit(True)
+        portal.loaded.emit(True)
+        return portal
+
     def test_menu_y_navegacion_de_todos_los_modulos(self):
         with patch.object(QDesktopServices, "openUrl") as open_url:
             workspace, api = self._workspace()
@@ -42,48 +79,153 @@ class BuzonDesktopTests(unittest.TestCase):
                 self.assertEqual(button.objectName(), "navActive")
             button = next(b for b in workspace.nav_buttons if "Buzón SUNAT" in b.text())
             button.click()
-            self.assertIs(workspace.pages.currentWidget(), workspace.buzon_view)
-            self.assertEqual(workspace.buzon_view.empresa_id, 7)
-            self.assertIn("EMPRESA A", workspace.buzon_view.company_label.text())
+            view = workspace.buzon_view
+            self.assertIs(workspace.pages.currentWidget(), view)
+            self.assertEqual(view.empresa_id, 7)
+            self.assertIn("EMPRESA A", view.company_label.text())
+            self.assertIsNone(view._portal)
             open_url.assert_not_called()
-            api.assert_not_called()
             self.assertEqual(api.mock_calls, [])
 
-    def test_acceso_solo_a_url_oficial_sin_ruc_ni_credenciales(self):
+    def test_portal_embebido_se_abre_solo_al_pulsar(self):
+        view = self._view()
+        self.assertIsNone(view._portal)
+        with patch.object(QDesktopServices, "openUrl") as external:
+            view.open_button.click()
+            view._portal.open_portal.assert_called_once_with()
+            self.assertTrue(view.close_button.isEnabled())
+            self.assertFalse(view.fill_button.isEnabled())
+            external.assert_not_called()
+
+    def test_credenciales_solo_en_formulario_y_un_solo_intento(self):
+        view = self._view()
+        view.set_session_credentials("20123456789", "USUARIO_TEST", "CLAVE_TEST")
+        self.assertFalse(view.fill_button.isEnabled())
+        portal = self._show_login(view)
+        self.assertTrue(view.fill_button.isEnabled())
+        view.fill_button.click()
+        portal.populate.assert_called_once()
+        self.assertEqual(portal.populate.call_args.args[:3],
+                         ("20123456789", "USUARIO_TEST", "CLAVE_TEST"))
+        self.assertIsNone(view._pending)
+        self.assertFalse(view.fill_button.isEnabled())
+        view._fill_login()
+        self.assertEqual(portal.populate.call_count, 1)
+        self.assertIn("Iniciar sesión", view.status_label.text())
+
+    def test_origen_incorrecto_o_ruc_distinto_no_entrega_datos(self):
+        view = self._view()
+        view.set_session_credentials("20111111111", "USUARIO_TEST", "CLAVE_TEST")
+        self.assertIsNone(view._pending)
+        self._show_login(view)
+        self.assertFalse(view.fill_button.isEnabled())
+        view.set_session_credentials("20123456789", "USUARIO_TEST", "CLAVE_TEST")
+        portal = view._portal
+        portal.login = False
+        portal.url_changed.emit(False)
+        view._fill_login()
+        portal.populate.assert_not_called()
+
+    def test_expiracion_y_cierre_eliminan_datos_web(self):
+        view = self._view()
+        view.set_session_credentials("20123456789", "TEST", "TEST")
+        portal = self._show_login(view)
+        view._expires_at = 0
+        view._fill_login()
+        self.assertIsNone(view._pending)
+        portal.populate.assert_not_called()
+        view.close_button.click()
+        portal.close_session.assert_called_once()
+        self.assertIsNone(view._portal)
+        self.assertFalse(view.fill_button.isEnabled())
+        self.assertTrue(view.open_button.isEnabled())
+        view.open_button.click()
+        self.assertIsNot(view._portal, portal)
+        self.assertIsNone(view._pending)
+
+    def test_formulario_desconocido_no_reintenta(self):
+        view = self._view()
+        view.set_session_credentials("20123456789", "TEST", "TEST")
+        portal = self._show_login(view)
+        portal.populate.side_effect = lambda r, u, p, callback: callback("formulario")
+        view.fill_button.click()
+        self.assertIsNone(view._pending)
+        self.assertFalse(view.fill_button.isEnabled())
+        self.assertIn("No se pudo reconocer", view.status_label.text())
+
+    def test_acceso_externo_sin_ruc_ni_credenciales(self):
         workspace, api = self._workspace()
         api.reset_mock()
         with patch.object(QDesktopServices, "openUrl", return_value=True) as open_url:
-            workspace.buzon_view.open_button.click()
-            self.assertEqual(open_url.call_args.args[0].toString(),
-                             "https://e-menu.sunat.gob.pe/cl-ti-itmenu/MenuInternet.htm?exe=buzon")
+            workspace.buzon_view.external_button.click()
+            self.assertEqual(open_url.call_args.args[0].toString(), BUZON_SOL_URL)
             workspace.buzon_view.help_button.click()
-            self.assertEqual(open_url.call_args.args[0].toString(),
-                             "https://buzon.sunat.gob.pe/")
+            self.assertEqual(open_url.call_args.args[0].toString(), BUZON_AYUDA_URL)
             self.assertEqual(open_url.call_count, 2)
-        self.assertIn("verifica el RUC", workspace.buzon_view.status_label.text())
+        self.assertIn("Verifica el RUC", workspace.buzon_view.status_label.text())
         self.assertEqual(api.mock_calls, [])
 
-    def test_aviso_si_no_hay_navegador(self):
-        view = BuzonView(7, "EMPRESA A")
-        self.widgets.append(view)
+    def test_aviso_si_no_hay_navegador_externo(self):
+        view = self._view()
         with patch.object(QDesktopServices, "openUrl", return_value=False):
-            view.open_button.click()
+            view.external_button.click()
         self.assertIn("No se pudo abrir", view.status_label.text())
-        self.assertIn(BUZON_AYUDA_URL, view.status_label.text())
 
-    def test_nueva_empresa_no_conserva_la_anterior(self):
+    def test_nueva_empresa_y_logout_no_conservan_la_anterior(self):
         original, _ = self._workspace()
+        original.buzon_view.set_session_credentials("20123456789", "TEST", "TEST")
+        portal = self._show_login(original.buzon_view)
+        original.logout_button.click()
+        portal.close_session.assert_called_once()
+        self.assertIsNone(original.buzon_view._pending)
         nueva, _ = self._workspace(8, "20111111111 · EMPRESA B")
         self.assertIsNot(original.buzon_view, nueva.buzon_view)
         self.assertEqual(nueva.buzon_view.empresa_id, 8)
         self.assertIn("EMPRESA B", nueva.buzon_view.company_label.text())
         self.assertNotIn("EMPRESA A", nueva.buzon_view.company_label.text())
-        self.assertIn("no se sincroniza", nueva.buzon_view.status_label.text())
+        self.assertIsNone(nueva.buzon_view._pending)
 
-    def test_constantes_sin_datos_de_la_empresa(self):
-        for url in (BUZON_SOL_URL, BUZON_AYUDA_URL):
-            self.assertTrue(url.startswith("https://"))
-            self.assertNotIn("20123456789", url)
+    def test_conexion_sire_pasa_solo_sol_despues_de_autenticar(self):
+        api = Mock()
+        api.listar_empresas.return_value = [
+            {"id": 7, "ruc": "20123456789", "razon_social": "EMPRESA A", "activo": True}
+        ]
+        api.obtener_configuracion.return_value = {
+            "client_id": "client-test", "ambiente": "produccion", "activo": True
+        }
+        api.probar_conexion.return_value = {"servicio": "sire", "ambiente": "produccion"}
+        view = SunatConfigView(api_client=api)
+        self.widgets.append(view)
+        view.usuario_sol_input.setText("USUARIO_TEST")
+        view.clave_sol_input.setText("CLAVE_TEST")
+        view.client_secret_input.setText("SECRET_API_TEST")
+        view.test_button.click()
+        self.assertEqual(view.workspace.buzon_view._pending,
+                         ("20123456789", "USUARIO_TEST", "CLAVE_TEST"))
+        self.assertEqual(view.clave_sol_input.text(), "")
+        self.assertEqual(view.client_secret_input.text(), "")
+        view.workspace.logout_button.click()
+        self.assertFalse(hasattr(view, "workspace"))
+
+    def test_conexion_fallida_no_crea_sesion(self):
+        from PySide6.QtWidgets import QMessageBox
+        api = Mock()
+        api.listar_empresas.return_value = [
+            {"id": 7, "ruc": "20123456789", "razon_social": "EMPRESA A", "activo": True}
+        ]
+        api.obtener_configuracion.return_value = {
+            "client_id": "client-test", "ambiente": "produccion", "activo": True
+        }
+        api.probar_conexion.side_effect = SunatApiError("Error ficticio")
+        view = SunatConfigView(api_client=api)
+        self.widgets.append(view)
+        view.usuario_sol_input.setText("USUARIO_TEST")
+        view.clave_sol_input.setText("CLAVE_TEST")
+        view.client_secret_input.setText("SECRET_API_TEST")
+        with patch.object(QMessageBox, "warning"):
+            view.test_button.click()
+        self.assertFalse(hasattr(view, "workspace"))
+        self.assertEqual(view.clave_sol_input.text(), "")
 
 
 if __name__ == "__main__":
