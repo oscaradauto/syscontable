@@ -1,7 +1,9 @@
 """Navegador SOL integrado: una instancia privada por empresa y por sesión."""
 from pathlib import Path
+from time import monotonic
+from uuid import uuid4
 
-from PySide6.QtCore import QUrl, Signal
+from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget
 from PySide6.QtWebEngineCore import (
     QWebEnginePage, QWebEngineProfile, QWebEngineSettings,
@@ -9,6 +11,9 @@ from PySide6.QtWebEngineCore import (
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from desktop.app.services.buzon_inbox import (
+    InboxError, cancel_script, is_inbox_frame, poll_script, start_script,
+)
 from desktop.app.services.buzon_portal import (
     BUZON_SOL_URL, allowed_subresource, is_login_url, is_sunat_https, login_script,
 )
@@ -45,6 +50,10 @@ class BuzonWeb(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._closed = False
+        self._inbox_request = None
+        self._inbox_timer = QTimer(self)
+        self._inbox_timer.setInterval(250)
+        self._inbox_timer.timeout.connect(self._poll_inbox)
         # Perfil sin nombre = off-the-record. No comparte cookies con el
         # navegador externo ni con otros RUC. El perfil debe vivir más que su página.
         self.profile = QWebEngineProfile(QApplication.instance())
@@ -76,6 +85,7 @@ class BuzonWeb(QWidget):
             self.web.setUrl(QUrl(BUZON_SOL_URL))
 
     def _url_changed(self, url):
+        self.cancel_inbox()
         self.url_changed.emit(not self._closed and is_login_url(url.toString()))
 
     def is_login(self):
@@ -88,6 +98,106 @@ class BuzonWeb(QWidget):
         # Mundo aislado: no se instala un script persistente en el navegador.
         # El código verifica nuevamente el origen, la ruta y los controles.
         self.page.runJavaScript(login_script(ruc, usuario, clave), 1, callback)
+
+    def _find_inbox_frame(self):
+        # Qt 6.8+ permite acceder al marco real del buzón sin extraer cookies.
+        # No consultar desde frames ambiguos ni desde el portal de autenticación.
+        if self._closed or self.is_login() or not hasattr(self.page, "mainFrame"):
+            return None
+        frames = [self.page.mainFrame()]
+        matches = []
+        for _ in range(128):
+            if not frames:
+                return matches[0] if len(matches) == 1 else None
+            frame = frames.pop()
+            if not frame.isValid():
+                continue
+            if is_inbox_frame(frame.url().toString()):
+                matches.append(frame)
+            frames.extend(frame.children())
+        return None
+
+    def request_inbox(self, tipo, page, subject, callback):
+        self.cancel_inbox()
+        ticket = uuid4().hex
+        try:
+            script = start_script(ticket, tipo, page, subject)
+            frame = self._find_inbox_frame()
+            if frame is None:
+                callback(None, "Abre el Buzón SOL dentro del visor y verifica la empresa. "
+                               "Si persiste, actualiza PySide6 (6.8 o superior).")
+                return
+            state = {
+                "ticket": ticket, "frame": frame, "callback": callback,
+                "expires": monotonic() + 15, "waiting": True,
+            }
+            self._inbox_request = state
+            self._inbox_timer.start()
+
+            def started(result):
+                if self._inbox_request is not state:
+                    return
+                if result != "iniciado":
+                    self._finish_inbox(None, "No se reconoció el contexto web del buzón.")
+                else:
+                    state["waiting"] = False
+
+            frame.runJavaScript(script, 1, started)
+        except (InboxError, RuntimeError, TypeError, AttributeError):
+            if self._inbox_request is not None:
+                self._finish_inbox(None, "No se pudo iniciar la consulta del buzón.")
+            else:
+                callback(None, "No se pudo iniciar la consulta del buzón.")
+
+    def _poll_inbox(self):
+        state = self._inbox_request
+        if state is None:
+            self._inbox_timer.stop()
+            return
+        frame = state["frame"]
+        try:
+            if monotonic() >= state["expires"]:
+                self._finish_inbox(None, "La consulta venció. Verifica la sesión SOL y reintenta.")
+                return
+            if not frame.isValid() or not is_inbox_frame(frame.url().toString()):
+                self._finish_inbox(None, "El contexto web cambió. Vuelve al portal.")
+                return
+            if state["waiting"]:
+                return
+            state["waiting"] = True
+
+            def received(result):
+                if self._inbox_request is not state:
+                    return
+                state["waiting"] = False
+                if result == "pendiente":
+                    return
+                if isinstance(result, str) and result.startswith("ok:"):
+                    self._finish_inbox(result[3:], None)
+                else:
+                    self._finish_inbox(None, "SUNAT no devolvió el listado esperado. "
+                                             "Verifica la sesión en el portal.")
+
+            frame.runJavaScript(poll_script(state["ticket"]), 1, received)
+        except (RuntimeError, TypeError, AttributeError):
+            self._finish_inbox(None, "El contexto web del buzón ya no está disponible.")
+
+    def _finish_inbox(self, data, error):
+        state = self._inbox_request
+        self.cancel_inbox()
+        if state is not None and not self._closed:
+            state["callback"](data, error)
+
+    def cancel_inbox(self):
+        state, self._inbox_request = self._inbox_request, None
+        self._inbox_timer.stop()
+        if state is not None:
+            try:
+                frame = state["frame"]
+                if frame.isValid() and is_inbox_frame(frame.url().toString()):
+                    frame.runJavaScript(cancel_script(state["ticket"]), 1)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
 
     def back(self):
         if not self._closed:
@@ -126,6 +236,7 @@ class BuzonWeb(QWidget):
         if self._closed:
             return
         self._closed = True
+        self.cancel_inbox()
         self.web.stop()
         self.profile.cookieStore().deleteAllCookies()
         self.web.setUrl(QUrl("about:blank"))

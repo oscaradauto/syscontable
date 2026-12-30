@@ -606,7 +606,24 @@ y la [página oficial del Buzón SOL](https://buzon.sunat.gob.pe/) siguen dispon
 para abrir el navegador externo, sin transferir credenciales ni tokens.
 El permiso «Control de mensajes - alertas» (`/v1/contribuyente/controlmsg`)
 no constituye por sí mismo un contrato de API para consultar el Buzón SOL.
-Este acceso integrado es al sitio web oficial, no una API nativa de buzón.
+**Bandeja nativa (consulta experimental):** después de iniciar sesión y abrir
+el Buzón Electrónico dentro del visor, verifica el RUC en el portal. Pulsa
+**Consultar bandeja**, confirma la empresa y elige Notificaciones o Mensajes.
+Pulsa **Consultar**; puedes buscar por asunto y avanzar o retroceder entre
+páginas. Se visualizan asunto, fecha, número de adjuntos y código. Al volver
+al visor se descarta el listado. No se deduce el estado leído/no leído.
+
+Se utiliza exclusivamente el listado GET observado en el portal SOL
+(`listNotiMenPag`, tipos 2 y 1), mediante el marco web de SUNAT autenticado,
+con PySide6 6.8 o superior. Es un servicio web interno observado, no una API
+pública documentada: puede cambiar o exigir parámetros adicionales.
+No se extraen cookies, tokens ni datos de sesión; no hay reintentos automáticos
+ni rutas alternativas si SUNAT rechaza el acceso. El RUC se verifica manualmente
+en el portal antes de consultar porque el listado observado no incluye
+identidad de empresa; si una respuesta incluye otro RUC se rechaza.
+El detalle observado incluye `updateLeido`: no se invoca desde la tabla.
+Para visualizar contenido o descargar adjuntos vuelve al visor SOL; el portal
+puede actualizar el estado de lectura al abrir un mensaje.
 No se sincronizan notificaciones ni adjuntos con MySQL y no se requieren
 migraciones. Las pruebas automatizadas usan datos ficticios y navegación
 simulada; la prueba de acceso, formulario actual, vista del buzón y descargas

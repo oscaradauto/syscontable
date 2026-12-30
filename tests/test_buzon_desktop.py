@@ -1,4 +1,5 @@
 """Pruebas sin iniciar sesión en SUNAT ni cargar páginas reales."""
+import json
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -8,6 +9,8 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QWidget
 
+from desktop.app.views.buzon_inbox_dialog import BuzonInboxDialog
+from desktop.app.views.buzon_web import BuzonWeb
 from desktop.app.views.buzon_view import BUZON_AYUDA_URL, BUZON_SOL_URL, BuzonView
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
 from desktop.app.views.sunat_config_view import SunatConfigView
@@ -26,6 +29,8 @@ class FakePortal(QWidget):
         self.back = Mock()
         self.reload = Mock()
         self.close_session = Mock()
+        self.cancel_inbox = Mock()
+        self.request_inbox = Mock()
         self.populate = Mock(side_effect=lambda r, u, p, callback: callback("completado"))
 
     def is_login(self):
@@ -96,6 +101,102 @@ class BuzonDesktopTests(unittest.TestCase):
             self.assertTrue(view.close_button.isEnabled())
             self.assertFalse(view.fill_button.isEnabled())
             external.assert_not_called()
+
+    def test_consulta_nativa_solo_tras_verificar_la_empresa(self):
+        view = self._view()
+        self.assertFalse(view.inbox_button.isEnabled())
+        portal = self._show_login(view)
+        self.assertFalse(view.inbox_button.isEnabled())
+        portal.login = False
+        portal.loaded.emit(True)
+        self.assertTrue(view.inbox_button.isEnabled())
+        dialog = BuzonInboxDialog(portal, "20123456789")
+        self.widgets.append(dialog)
+        self.assertFalse(dialog.search.isEnabled())
+        dialog._query(1)
+        portal.request_inbox.assert_not_called()
+        dialog.confirm.setChecked(True)
+        dialog.search.click()
+        self.assertEqual(portal.request_inbox.call_args.args[:3], (2, 1, ""))
+        cb = portal.request_inbox.call_args.args[3]
+        cb(json.dumps({"records": 2, "total": 2, "rows": [{
+            "codMensaje": 123, "desAsunto": "<b>Prueba local</b>",
+            "fecPublica": "01/11/2026 12:00:00", "cantidadArchAdj": 1,
+        }]}), None)
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 0).text(), "<b>Prueba local</b>")
+        self.assertTrue(dialog.next.isEnabled())
+        dialog.next.click()
+        self.assertEqual(portal.request_inbox.call_args.args[:3], (2, 2, ""))
+        late = portal.request_inbox.call_args.args[3]
+        dialog.confirm.setChecked(False)
+        late('{"records":0,"total":0,"rows":[]}', None)
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertFalse(dialog.search.isEnabled())
+        self.assertEqual(dialog.pagination.text(), "Sin consulta")
+        dialog.confirm.setChecked(True)
+        dialog.filters.setCurrentIndex(1)
+        dialog.subject.setText("prueba")
+        dialog.search.click()
+        self.assertEqual(portal.request_inbox.call_args.args[:3], (1, 1, "prueba"))
+        portal.request_inbox.call_args.args[3](None, "Sesión vencida")
+        self.assertEqual(dialog.status.text(), "Sesión vencida")
+        dialog.reject()
+        portal.cancel_inbox.assert_called()
+
+    def test_transporte_lista_sin_extraer_sesion_y_cancelacion(self):
+        # Simular la interfaz Qt del marco, no abrir QWebEngine ni SUNAT.
+        class Bridge:
+            request_inbox = BuzonWeb.request_inbox
+            _poll_inbox = BuzonWeb._poll_inbox
+            _finish_inbox = BuzonWeb._finish_inbox
+            cancel_inbox = BuzonWeb.cancel_inbox
+
+        frame = Mock()
+        frame.isValid.return_value = True
+        frame.url.return_value.toString.return_value = (
+            "https://ww1.sunat.gob.pe/ol-ti-itvisornoti/visor/"
+        )
+        bridge = Bridge()
+        bridge._closed = False
+        bridge._inbox_request = None
+        bridge._inbox_timer = Mock()
+        bridge._find_inbox_frame = Mock(return_value=frame)
+        completed = Mock()
+        bridge.request_inbox(2, 1, "", completed)
+        self.assertEqual(frame.runJavaScript.call_args.args[1], 1)
+        frame.runJavaScript.call_args.args[2]("iniciado")
+        bridge._poll_inbox()
+        frame.runJavaScript.call_args.args[2]("pendiente")
+        completed.assert_not_called()
+        bridge._poll_inbox()
+        frame.runJavaScript.call_args.args[2]('ok:{"records":0,"total":0,"rows":[]}')
+        completed.assert_called_once_with('{"records":0,"total":0,"rows":[]}', None)
+        self.assertIsNone(bridge._inbox_request)
+        bridge.request_inbox(1, 1, "", completed)
+        late = frame.runJavaScript.call_args.args[2]
+        bridge.cancel_inbox()
+        late("iniciado")
+        self.assertIsNone(bridge._inbox_request)
+        self.assertEqual(completed.call_count, 1)
+        bridge._find_inbox_frame.return_value = None
+        bridge.request_inbox(2, 1, "", completed)
+        self.assertIn("Buzón SOL", completed.call_args.args[1])
+
+    def test_abrir_bandeja_y_cerrar_al_navegar(self):
+        view = self._view()
+        portal = self._show_login(view)
+        portal.login = False
+        portal.loaded.emit(True)
+        with patch("desktop.app.views.buzon_view.BuzonInboxDialog") as dialog_class:
+            dialog = dialog_class.return_value
+            dialog.exec.side_effect = lambda: portal.url_changed.emit(False)
+            view.inbox_button.click()
+            dialog_class.assert_called_once_with(portal, "20123456789", view)
+            dialog.reject.assert_called_once()
+            dialog.deleteLater.assert_called_once()
+        self.assertIsNone(view._inbox)
+        self.assertFalse(view.inbox_button.isEnabled())
 
     def test_credenciales_solo_en_formulario_y_un_solo_intento(self):
         view = self._view()

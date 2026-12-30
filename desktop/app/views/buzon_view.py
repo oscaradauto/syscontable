@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushBu
 
 from desktop.app.services.buzon_portal import BUZON_SOL_URL, BUZON_AYUDA_URL
 from desktop.app.views.buzon_web import BuzonWeb
+from desktop.app.views.buzon_inbox_dialog import BuzonInboxDialog
 
 # Solamente en memoria, para un intento explícito de completar el login SOL.
 SOL_CREDENTIAL_TTL = 15 * 60
@@ -21,6 +22,7 @@ class BuzonView(QWidget):
         self._pending = None
         self._expires_at = 0.0
         self._portal = None
+        self._inbox = None
         self._filling = False
         self._expiry_timer = QTimer(self)
         self._expiry_timer.setSingleShot(True)
@@ -56,6 +58,11 @@ class BuzonView(QWidget):
         self.fill_button.clicked.connect(self._fill_login)
         row.addWidget(self.fill_button)
 
+        self.inbox_button = QPushButton("Consultar bandeja")
+        self.inbox_button.setEnabled(False)
+        self.inbox_button.clicked.connect(self._open_inbox)
+        row.addWidget(self.inbox_button)
+
         self.back_button = QPushButton("Atrás")
         self.back_button.setEnabled(False)
         self.back_button.clicked.connect(self._back)
@@ -90,8 +97,8 @@ class BuzonView(QWidget):
 
         note = QLabel(
             "Verifica el RUC que muestra SUNAT. La sesión web es privada y temporal; "
-            "Syscontable no lee ni sincroniza las notificaciones con MySQL. "
-            "Las acciones dentro del portal son manuales. Usa Salir en SUNAT "
+            "Consulta bandeja muestra el listado sin guardar datos en MySQL. "
+            "Abrir un detalle en el portal puede afectar su estado de lectura. Usa Salir en SUNAT "
             "para cerrar la sesión del servidor."
         )
         note.setObjectName("muted")
@@ -141,7 +148,7 @@ class BuzonView(QWidget):
         if self._portal is None:
             self._portal = BuzonWeb(self)
             self.portal_layout.addWidget(self._portal)
-            self._portal.url_changed.connect(lambda _: self._update_fill())
+            self._portal.url_changed.connect(self._portal_navigated)
             self._portal.loaded.connect(self._page_loaded)
             self._portal.message.connect(self.status_label.setText)
         self.status_label.setText("Abriendo el portal oficial de SUNAT...")
@@ -169,6 +176,24 @@ class BuzonView(QWidget):
                 "Portal cargado. Comprueba el RUC y consulta el buzón en SUNAT."
             )
         self._update_fill()
+        self.inbox_button.setEnabled(success and not self._portal.is_login())
+
+    def _portal_navigated(self, _):
+        self._update_fill()
+        self.inbox_button.setEnabled(False)
+        if self._inbox is not None:
+            self._inbox.reject()
+
+    def _open_inbox(self):
+        if self._portal is None or self._portal.is_login() or self._inbox is not None:
+            return
+        self._inbox = BuzonInboxDialog(self._portal, self._ruc, self)
+        try:
+            self._inbox.exec()
+        finally:
+            dialog, self._inbox = self._inbox, None
+            if dialog is not None:
+                dialog.deleteLater()
 
     def _fill_login(self):
         if self._filling or self._portal is None or not self._portal.is_login():
@@ -221,6 +246,8 @@ class BuzonView(QWidget):
     def close_session(self):
         self._forget_credentials()
         self._filling = False
+        if self._inbox is not None:
+            self._inbox.reject()
         portal, self._portal = self._portal, None
         if portal is not None:
             # Ignorar señales tardías de la página anterior.
@@ -228,7 +255,8 @@ class BuzonView(QWidget):
             self.portal_layout.removeWidget(portal)
             portal.close_session()
         self.open_button.setEnabled(True)
-        for button in (self.fill_button, self.back_button, self.reload_button, self.close_button):
+        for button in (self.fill_button, self.inbox_button, self.back_button,
+                       self.reload_button, self.close_button):
             button.setEnabled(False)
 
     def _open_url(self, url: str):
