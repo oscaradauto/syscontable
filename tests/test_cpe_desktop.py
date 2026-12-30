@@ -1,7 +1,7 @@
 import os
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QThreadPool
@@ -87,6 +87,36 @@ class CpeDesktopTests(unittest.TestCase):
         self.view.clear_button.click()
         self.assertTrue(all(not f.text() for f in self.view.inputs))
         self.assertNotIn("123", self.view.status.text())
+
+    def test_registra_acceso_cpe_por_empresa_sin_reautenticar_sire(self):
+        data = {"client_id": "00000000-0000-4000-8000-000000000001",
+                "client_secret": "secreto-cpe-ficticio"}
+        self.api.configurar_cpe.return_value = {"configurada": True, "client_id": data["client_id"]}
+        with patch.object(self.view, "_pedir_credenciales", return_value=data):
+            self.view.config_button.click()
+            self.assertTrue(self.view.is_busy)
+            self.assertFalse(self.view.config_button.isEnabled())
+        self.wait_result()
+        self.api.configurar_cpe.assert_called_once_with(7, data)
+        self.api.probar_conexion.assert_not_called()
+        self.api.guardar_configuracion.assert_not_called()
+        self.assertIn("validadas y guardadas", self.view.config_status.text())
+        self.assertNotIn(data["client_secret"], self.view.config_status.text())
+        self.assertTrue(self.view.config_button.isEnabled())
+
+    def test_cancelacion_y_error_de_configuracion_no_bloquean_consulta(self):
+        with patch.object(self.view, "_pedir_credenciales", return_value=None):
+            self.view.config_button.click()
+        self.api.configurar_cpe.assert_not_called()
+        data = {"client_id": "00000000-0000-4000-8000-000000000001",
+                "client_secret": "secreto-cpe-ficticio"}
+        self.api.configurar_cpe.side_effect = SunatApiError("Rechazado: secreto-cpe-ficticio")
+        with patch.object(self.view, "_pedir_credenciales", return_value=data):
+            self.view.config_button.click()
+        self.wait_result()
+        self.assertIn("No se guardó", self.view.config_status.text())
+        self.assertNotIn(data["client_secret"], self.view.config_status.text())
+        self.assertTrue(self.view.consult_button.isEnabled())
 
     def test_error_recupera_controles(self):
         self.api.consultar_validez_cpe.side_effect = SunatApiError("HTTP 401")

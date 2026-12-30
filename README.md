@@ -73,16 +73,10 @@ Body para GRE:
 }
 ```
 
-Body para consulta integrada de validez CPE:
-
-```json
-{
-  "servicio": "consulta_cpe",
-  "usuario_sol": "USUARIO_SOL",
-  "clave_sol": "CLAVE_SOL",
-  "client_secret": "CLIENT_SECRET"
-}
-```
+La consulta integrada de validez CPE tiene su propia configuración, independiente
+de SOL: `PUT /api/v1/empresas/{empresa_id}/sunat/consulta-cpe/configuracion`
+recibe únicamente `client_id` y `client_secret` de la aplicación registrada
+específicamente para CPE. Se valida contra SUNAT antes de guardar.
 
 Flujos configurados:
 
@@ -116,8 +110,8 @@ La pantalla permite seleccionar una empresa activa, guardar su configuración SU
 
 - Empresa nueva: ingresa Client ID y Client Secret y guarda. El escritorio limpia los campos sensibles; para conectar introduce Client Secret, Usuario SOL y Clave SOL.
 - Empresa con configuración activa: Client ID se carga de MySQL. Los tres campos de credenciales aparecen vacíos y deben ingresarse en cada conexión. No hay botón Cambiar ni máscara de secreto guardado.
-- Tras una autenticación válida se guardan las tres credenciales cifradas para los servicios SIRE/GRE/CPE y se invalidan los tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. El inicio de sesión no descifra el secreto anterior.
-- La variable `SECRET_ENCRYPTION_KEY` debe ser una clave Fernet válida: se verifica antes de autenticar, ya que los servicios posteriores dependen de credenciales cifradas. Si la clave original no está disponible, respalda la base y vuelve a autenticar cada empresa con sus tres credenciales después de configurar una clave válida. No se modifica el esquema de MySQL.
+- Tras una autenticación válida se guardan las tres credenciales cifradas para los servicios SIRE/GRE y se invalidan los tokens previos de esa empresa. Un rechazo no modifica las credenciales almacenadas. El inicio de sesión no descifra el secreto anterior.
+- La variable `SECRET_ENCRYPTION_KEY` debe ser una clave Fernet válida: se verifica antes de autenticar, ya que los servicios posteriores dependen de credenciales cifradas. Si la clave original no está disponible, respalda la base y vuelve a autenticar cada empresa con sus tres credenciales después de configurar una clave válida. No se modifica el esquema existente de credenciales SOL.
 
 El cliente de escritorio utiliza por defecto `http://127.0.0.1:8000`. Solo se admiten direcciones loopback (127.0.0.1, localhost o [::1]); para cambiar el puerto, ajusta `API_PORT` en el backend y `SYSCONTABLE_API_URL` en el escritorio. Por ejemplo, en PowerShell:
 
@@ -522,7 +516,20 @@ fuera del alcance descrito arriba.
 
 ### Consulta individual de CPE
 
-Desde la sesión SUNAT selecciona **Consulta de CPE**, ingresa RUC del emisor,
+Desde la sesión SUNAT selecciona **Consulta de CPE** y, la primera vez por
+empresa, pulsa **Configurar credenciales CPE**. Ingresa el Client ID y Client
+Secret emitidos por el registro de aplicaciones para Consulta Integrada de
+Validez de Comprobantes (distintos de SIRE/GRE), y pulsa **Validar y guardar**.
+El secreto se cifra con Fernet y se guarda solo tras una autenticación exitosa.
+En sesiones posteriores se reutiliza esa configuración; puedes cambiar las
+credenciales desde el mismo botón. No se modifica el archivo personal de
+credenciales SOL ni la configuración de SIRE/GRE.
+
+En desarrollo, ejecuta `python -m alembic upgrade head` antes de iniciar el
+backend. La migración `a6c2e9b4d710` agrega únicamente la tabla
+`empresa_sunat_cpe_config`; el instalador aplica las migraciones al iniciar.
+
+Para consultar, ingresa RUC del emisor,
 tipo (01/03/07/08), serie, correlativo, fecha de emisión y monto total del
 documento electrónico. Pulsa **Consultar validez**. El monto es obligatorio
 en esta pantalla y se transmite en formato decimal con dos cifras, sin
@@ -532,8 +539,8 @@ importe contable de una nota ni el saldo pendiente.
 La API local protegida usa `POST /api/v1/empresas/{empresa_id}/sunat/consulta-cpe`.
 El RUC de la URL oficial se obtiene de la empresa seleccionada; `numRuc`
 identifica al emisor. El backend obtiene un token de consulta integrado
-(`client_credentials`) con las credenciales ya cifradas; los permisos de
-este servicio deben estar habilitados en SUNAT. No se reutiliza el token
+(`client_credentials`, ruta OAuth `clientesextranet`) con las credenciales
+CPE independientes guardadas. No se reutiliza el token
 SIRE ni se exponen tokens en el escritorio.
 
 La respuesta distingue el resultado técnico de la operación del estado del
@@ -541,7 +548,7 @@ comprobante, el RUC y el domicilio; muestra observaciones y códigos
 desconocidos sin afirmar que un documento es válido solo por un HTTP 200.
 No se registra, emite, anula, descarga XML/PDF ni cambia el estado de
 comprobantes en MySQL o SUNAT; la consulta sí transmite los datos mínimos
-del comprobante al endpoint oficial. No se requieren migraciones.
+del comprobante al endpoint oficial.
 
 Referencia: [Manual oficial del servicio web de consulta integrada](https://cpe.sunat.gob.pe/sites/default/files/inline-files/Manual-de-Consulta-Integrada-de-Comprobante-de-Pago-por-ServicioWEB_v2.pdf),
 secciones B, C y anexo. Las pruebas automatizadas usan respuestas simuladas;
@@ -576,7 +583,7 @@ no aparece en logs ni se incluye en instaladores. Los secretos continúan
 ocultos en el formulario y se limpian al cambiar de empresa o autenticar.
 Usa nombres ignorados por Git (por ejemplo, `credenciales.txt`); esto no
 protege archivos previamente rastreados ni nombres arbitrarios. No se
-requieren migraciones ni cambios en la configuración de SIRE/CPE.
+requieren migraciones para cargar el archivo ni se altera la configuración CPE.
 
 ### Buzón electrónico SUNAT (pendiente)
 

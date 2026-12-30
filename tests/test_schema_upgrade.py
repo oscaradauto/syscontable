@@ -25,7 +25,32 @@ class SchemaUpgradeTests(unittest.TestCase):
             return revision, upgrade
 
     def test_chain_has_expected_head(self):
-        self.assertEqual(migration_head(), "f3a8d216c740")
+        self.assertEqual(migration_head(), "a6c2e9b4d710")
+
+    def test_cpe_migration_adds_table_without_modifying_existing_rows(self):
+        from importlib import import_module
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+        from sqlalchemy import create_engine, inspect, text
+        migration = import_module(
+            "backend.migrations.versions.a6c2e9b4d710_configuracion_cpe_independiente")
+        engine = create_engine("sqlite+pysqlite:///:memory:")
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("CREATE TABLE empresas (id INTEGER PRIMARY KEY)"))
+                connection.execute(text("CREATE TABLE empresa_sunat_config (empresa_id INTEGER, client_id VARCHAR(36))"))
+                connection.execute(text("INSERT INTO empresas VALUES (7)"))
+                connection.execute(text("INSERT INTO empresa_sunat_config VALUES (7, 'id-sire-ficticio')"))
+                with Operations.context(MigrationContext.configure(connection)):
+                    migration.upgrade()
+                    self.assertIn("empresa_sunat_cpe_config", inspect(connection).get_table_names())
+                    self.assertEqual(connection.execute(text("SELECT client_id FROM empresa_sunat_config")).scalar(),
+                                     "id-sire-ficticio")
+                    connection.execute(text("INSERT INTO empresa_sunat_cpe_config VALUES (7, 'id-cpe-ficticio', 'cifrado-ficticio')"))
+                    with self.assertRaisesRegex(RuntimeError, "existen configuraciones CPE"):
+                        migration.downgrade()
+        finally:
+            engine.dispose()
 
     def test_upgrade_from_previous_release(self):
         revision, upgrade = self.run_upgrade(("9a4c1e7b2d10",), ["empresas", "empresa_sunat_config"])

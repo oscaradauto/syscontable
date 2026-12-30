@@ -1,7 +1,9 @@
 """Consulta individual de CPE. No modifica comprobantes locales ni SUNAT."""
+from uuid import UUID
+
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -33,6 +35,32 @@ class _ConsultaTask(QRunnable):
             self.signals.error.emit("No se pudo completar la consulta CPE.")
         else:
             self.signals.result.emit(result)
+
+
+class _ConfigTask(QRunnable):
+    def __init__(self, api, empresa_id, datos):
+        super().__init__()
+        self.api, self.empresa_id, self.datos = api, empresa_id, datos
+        self.signals = _ConsultaSignals()
+
+    def run(self):
+        try:
+            result = self.api.configurar_cpe(self.empresa_id, self.datos)
+            if not isinstance(result, dict) or result.get("configurada") is not True:
+                raise ValueError("No se confirmó la configuración CPE.")
+        except (SunatApiError, ValueError) as error:
+            # Redacción defensiva incluso si el cliente devolviera una respuesta inesperada.
+            message = str(error)
+            for value in self.datos.values():
+                if value:
+                    message = message.replace(value, "[oculto]")
+            self.signals.error.emit(message)
+        except Exception:
+            self.signals.error.emit("No se pudo guardar la configuración CPE.")
+        else:
+            self.signals.result.emit(True)
+        finally:
+            self.datos = None
 
 
 def _label(text="", name=None):
@@ -89,6 +117,18 @@ class CpeView(QWidget):
         layout.addWidget(_label(
             "Verifica un comprobante electrónico en SUNAT. No emite, anula ni modifica registros.",
             "subtitle"))
+
+        credentials, credentials_layout = _panel("Acceso a Consulta CPE")
+        credential_actions = QHBoxLayout()
+        self.config_status = _label(
+            "Usa las credenciales de Consulta Integrada de Validez de Comprobantes. "
+            "Si ya las guardaste, consulta directamente.", "muted")
+        self.config_button = QPushButton("Configurar credenciales CPE")
+        self.config_button.clicked.connect(self.configurar)
+        credential_actions.addWidget(self.config_status, 1)
+        credential_actions.addWidget(self.config_button)
+        credentials_layout.addLayout(credential_actions)
+        layout.addWidget(credentials)
 
         panel, content = _panel("Datos del comprobante")
         content.addWidget(_label(
@@ -196,9 +236,88 @@ class CpeView(QWidget):
         self._task.signals.error.connect(self._show_error)
         QThreadPool.globalInstance().start(self._task)
 
+    def _pedir_credenciales(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Credenciales de Consulta CPE")
+        dialog.setMinimumWidth(480)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(_label(
+            "Ingresa el ID y la clave de la aplicación registrada para Consulta CPE "
+            "de la empresa activa. No uses las credenciales SIRE."))
+        form = QFormLayout()
+        client_id = QLineEdit()
+        client_id.setMaxLength(100)
+        secret = QLineEdit()
+        secret.setEchoMode(QLineEdit.EchoMode.Password)
+        secret.setMaxLength(512)
+        form.addRow("Client ID CPE:", client_id)
+        form.addRow("Client Secret CPE:", secret)
+        layout.addLayout(form)
+        error_label = _label()
+        error_label.setStyleSheet("color: #f0b966;")
+        layout.addWidget(error_label)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
+                                   QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Validar y guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+
+        def accept():
+            value = client_id.text().strip()
+            try:
+                if str(UUID(value)) != value.lower():
+                    raise ValueError
+            except (ValueError, TypeError):
+                error_label.setText("Ingresa el Client ID CPE con formato UUID válido.")
+                return
+            password = secret.text()
+            if not password or any(not 33 <= ord(c) <= 126 for c in password):
+                error_label.setText("Ingresa el Client Secret CPE completo y sin espacios.")
+                return
+            dialog.accept()
+
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        data = None
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                data = {"client_id": client_id.text().strip().lower(), "client_secret": secret.text()}
+            return data
+        finally:
+            secret.clear()
+            client_id.clear()
+            dialog.deleteLater()
+
+    def configurar(self):
+        if self._busy:
+            return
+        datos = self._pedir_credenciales()
+        if datos is None:
+            return
+        self._reset_result()
+        self._set_busy(True)
+        self.consult_button.setText("Consultar validez")
+        self.config_status.setText("Validando credenciales CPE con SUNAT...")
+        self._task = _ConfigTask(self.api, self.empresa_id, datos)
+        self._task.signals.result.connect(self._config_success)
+        self._task.signals.error.connect(self._config_error)
+        QThreadPool.globalInstance().start(self._task)
+
+    @Slot(object)
+    def _config_success(self, _result):
+        self._task = None
+        self._set_busy(False)
+        self.config_status.setText("Credenciales CPE validadas y guardadas. Ya puedes consultar.")
+
+    @Slot(str)
+    def _config_error(self, message):
+        self._task = None
+        self._set_busy(False)
+        self.config_status.setText(f"No se guardó la configuración CPE: {message}")
+
     def _set_busy(self, busy):
         self._busy = busy
-        for widget in (*self.inputs, self.tipo, self.consult_button, self.clear_button):
+        for widget in (*self.inputs, self.tipo, self.consult_button, self.clear_button, self.config_button):
             widget.setEnabled(not busy)
         self.consult_button.setText("Consultando..." if busy else "Consultar validez")
         self.busy_changed.emit(busy)
@@ -233,6 +352,6 @@ class CpeView(QWidget):
         self._set_busy(False)
         self._set_status(
             f"No se pudo consultar: {message}\n"
-            "Si SUNAT rechaza la autenticación, verifica que las credenciales API de esta empresa "
-            "tengan habilitado el servicio de consulta integrada CPE.", "#f0b966")
+            "Si SUNAT rechaza la autenticación, usa Configurar credenciales CPE con el ID y la clave "
+            "específicos de Consulta Integrada de Validez de Comprobantes.", "#f0b966")
         self.scroll.ensureWidgetVisible(self.status)

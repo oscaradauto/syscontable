@@ -208,6 +208,15 @@ class SunatApiClient:
             files={"archivo": (Path(filename).name, contenido, "application/octet-stream")},
             timeout=max(self.timeout, 90))
 
+    def obtener_configuracion_cpe(self, empresa_id: int) -> dict:
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/sunat/consulta-cpe/configuracion")
+
+    def configurar_cpe(self, empresa_id: int, datos: dict) -> dict:
+        return self._request(
+            "PUT", f"/api/v1/empresas/{empresa_id}/sunat/consulta-cpe/configuracion",
+            json=datos, timeout=max(self.timeout, 60),
+        )
+
     def consultar_validez_cpe(self, empresa_id: int, datos: dict) -> dict:
         return self._request(
             "POST",
