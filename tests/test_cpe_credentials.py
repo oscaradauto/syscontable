@@ -197,6 +197,32 @@ class CpeCredentialsTests(unittest.TestCase):
         self.post.assert_not_called()
         self.request.assert_not_called()
 
+    def test_token_jwt_del_manual_cpe_se_guarda_y_usa_cabecera_bearer(self):
+        self.post.return_value.json.return_value = {
+            "access_token": "token-jwt-ficticio", "expires_in": 3600, "token_type": "JWT"}
+        response = self.guardar()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("token-jwt-ficticio", response.text)
+        with Session(self.engine) as db:
+            self.assertEqual(decrypt_secret(db.get(EmpresaSunatCpe, 7).client_secret_cifrado), CPE_SECRET)
+            token = SunatOAuthService(db).obtener_token(7, "consulta_cpe", force_refresh=True)
+            self.assertEqual(token.token_type, "JWT")
+        response = self.client.post(self.path(), json=DOCUMENTO)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.request.call_args.kwargs["headers"]["Authorization"], "Bearer token-jwt-ficticio")
+        self.assert_sire_intacto()
+
+    def test_tipo_token_desconocido_no_persiste(self):
+        for token_type in ("Basic", "", None):
+            with self.subTest(token_type=token_type):
+                self.post.return_value.json.return_value = {
+                    "access_token": "token-ficticio", "expires_in": 3600, "token_type": token_type}
+                self.assertEqual(self.guardar().status_code, 502)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(EmpresaSunatCpe, 7))
+        self.request.assert_not_called()
+        self.assert_sire_intacto()
+
     def test_respuesta_oauth_invalida_no_persiste(self):
         self.post.return_value.json.return_value = {
             "access_token": 123, "expires_in": 3600, "token_type": "Bearer"}

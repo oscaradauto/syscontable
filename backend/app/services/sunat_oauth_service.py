@@ -356,9 +356,12 @@ class SunatOAuthService:
             token_type = data.get("token_type", "Bearer")
             if not access_token or expires_in <= 0:
                 raise ValueError("Respuesta OAuth incompleta.")
+            # El manual de consulta integrada muestra token_type="JWT".
+            # La cabecera para validar comprobantes sigue siendo Bearer.
             if servicio == "consulta_cpe" and (
                 not isinstance(access_token, str) or not access_token.strip()
-                or not isinstance(token_type, str) or token_type.lower() != "bearer"
+                or not isinstance(token_type, str)
+                or token_type.lower() not in ("bearer", "jwt")
             ):
                 raise ValueError("Respuesta OAuth CPE inválida.")
         except (ValueError, TypeError, KeyError) as error:
