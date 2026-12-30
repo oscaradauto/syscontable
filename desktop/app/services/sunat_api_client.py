@@ -98,6 +98,16 @@ class SunatApiClient:
     def comprobantes_contables(self, empresa_id, libro, periodo):
         return self._request("GET", f"/api/v1/empresas/{empresa_id}/comprobantes-contables/{libro}/{periodo}")
 
+    def importar_consulta_sire(self, empresa_id, consulta, *, huella=None, seleccion=None):
+        accion = "previsualizar" if huella is None else "confirmar"
+        data = {"origen": consulta.origen, "ticket": consulta.ticket or "", "soles": "true"}
+        if huella is not None:
+            data.update(huella=huella, seleccion=json.dumps(seleccion))
+        return self._request("POST",
+            f"/api/v1/empresas/{empresa_id}/sire-importacion/{consulta.libro}/{consulta.periodo}/{accion}",
+            data=data, files={"archivo": ("registro.bin", consulta.paquete, "application/octet-stream")},
+            timeout=max(self.timeout, 180))
+
     def listar_empresas(self) -> list[dict]:
         return self._request(
             "GET",

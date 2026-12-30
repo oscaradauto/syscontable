@@ -14,6 +14,7 @@ from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_exc
 from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.plan_contable_view import abrir_plan_contable
+from desktop.app.views.sire_import_dialog import SireImportDialog
 
 POR_PAGINA = 150
 
@@ -87,7 +88,7 @@ class _ExportTask(QRunnable):
 
 
 class SireConsultaDialog(QDialog):
-    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None):
+    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True):
         super().__init__(parent)
         self.consulta = consulta
         self.api, self.empresa_id = api, empresa_id
@@ -168,6 +169,12 @@ class SireConsultaDialog(QDialog):
         self.excel_button.setObjectName("primary")
         self.excel_button.clicked.connect(self._excel)
         controls.addWidget(self.excel_button)
+        self.import_button = QPushButton("Importar a " + ("ventas" if consulta.libro == "rvie" else "compras"))
+        self.import_button.clicked.connect(self._importar)
+        self.import_button.setVisible(bool(permitir_importar and self.api is not None and self.empresa_id is not None
+                                          and consulta.paquete and consulta.documentos
+                                          and consulta.origen in ("PROPUESTA NO PRESENTADA", "REGISTRO PRESENTADO")))
+        controls.addWidget(self.import_button)
         controls.addStretch()
         self.close_button = QPushButton("Cerrar")
         self.close_button.clicked.connect(self.reject)
@@ -178,6 +185,14 @@ class SireConsultaDialog(QDialog):
         self._render()
         if self.api is not None and self.empresa_id is not None and consulta.documentos:
             self._cargar_cuentas()
+
+    def _importar(self):
+        if self._task:
+            return
+        dialog = SireImportDialog(self.consulta, self.api, self.empresa_id, self)
+        dialog.exec()
+        if dialog.importados:
+            self.message.setText(f"{dialog.importados} comprobante(s) guardados. Revisa Comprobantes. Sin cambios en SUNAT.")
 
     def _aplicar_cuentas(self, result):
         c = self.consulta
@@ -410,7 +425,7 @@ class SireConsultaDialog(QDialog):
         self._task = _ExportTask(path, self.consulta)
         self._task.signals.terminado.connect(self._excel_terminado)
         self.message.setText("Generando Excel de todos los comprobantes, no solo de la página visible...")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.import_button):
             button.setEnabled(False)
         QThreadPool.globalInstance().start(self._task)
 
@@ -418,7 +433,7 @@ class SireConsultaDialog(QDialog):
     def _excel_terminado(self, error):
         self._task = None
         self.message.setText(f"No se pudo exportar: {error}" if error else "Excel guardado. No se modificaron MySQL ni SUNAT.")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.import_button):
             button.setEnabled(True)
         self._habilitar_asignacion()
 

@@ -119,12 +119,13 @@ class ComprobanteService:
         ):
             datos_actuales["datos_sire"] = None
         datos_actuales.update(cambios)
-        datos_actuales["origen"] = comprobante.origen
+        datos_actuales["origen"] = "MANUAL" if comprobante.origen == "SIRE" else comprobante.origen
         datos_actuales["archivo_origen"] = comprobante.archivo_origen
         datos_validados = ComprobanteCreate.model_validate(datos_actuales)
 
         for campo, valor in datos_validados.model_dump().items():
-            setattr(comprobante, campo, valor)
+            if campo != "origen" or comprobante.origen != "SIRE":
+                setattr(comprobante, campo, valor)
 
         try:
             self.repository.update(comprobante)

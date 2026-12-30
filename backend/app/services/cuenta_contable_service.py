@@ -160,10 +160,10 @@ class CuentaContableService:
         if len(rows) > MAX_DOCUMENTOS:
             raise ValueError("El período supera el límite de comprobantes de esta vista.")
         return {"ruc": e.ruc, "libro": libro, "periodo": periodo, "documentos": [
-            {"car": "", "fecha_emision": r.fecha_emision.isoformat(), "tipo": r.tipo_comprobante,
+            {"car": (r.fuente_sire or {}).get("car", ""), "fecha_emision": r.fecha_emision.isoformat(), "tipo": r.tipo_comprobante,
              "serie": r.serie, "numero": r.numero, "numero_final": "",
              "tipo_documento": r.tipo_documento_contraparte or "", "contraparte": r.numero_documento_contraparte,
              "razon_social": r.razon_social_contraparte, "moneda": r.codigo_moneda,
              "base": str(r.base_gravada), "igv": str(r.igv), "total": str(r.importe_total),
-             "cuenta_contable": "", "observaciones": []}
+             "cuenta_contable": "", "observaciones": (["Origen: SIRE · " + (r.fuente_sire or {}).get("origen", "")] if r.origen == "SIRE" else [])}
             for r in rows]}

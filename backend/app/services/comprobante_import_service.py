@@ -1,3 +1,4 @@
+from backend.app.core.identidad_comprobante import clave_datos, huella_clave
 import csv
 import io
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel
 from pydantic import ValidationError
-from sqlalchemy import select, tuple_
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -311,40 +312,19 @@ class ComprobanteImportService:
 
     @staticmethod
     def _clave(datos):
-        return (
-            datos.tipo_operacion,
-            datos.tipo_comprobante,
-            datos.serie.strip().upper(),
-            datos.numero.strip().upper(),
-        )
+        return clave_datos(datos)
 
     def _claves_existentes(self, empresa_id, claves):
         existentes = set()
-        claves = list(claves)
-        for inicio in range(0, len(claves), 400):
-            bloque = claves[inicio:inicio + 400]
-            statement = select(
-                Comprobante.tipo_operacion,
-                Comprobante.tipo_comprobante,
-                Comprobante.serie,
-                Comprobante.numero,
-            ).where(
+        mapa = {huella_clave(c): c for c in claves}
+        huellas = list(mapa)
+        for inicio in range(0, len(huellas), 400):
+            statement = select(Comprobante.identidad).where(
                 Comprobante.empresa_id == empresa_id,
-                tuple_(
-                    Comprobante.tipo_operacion,
-                    Comprobante.tipo_comprobante,
-                    Comprobante.serie,
-                    Comprobante.numero,
-                ).in_(bloque),
+                Comprobante.identidad.in_(huellas[inicio:inicio + 400]),
             )
             for fila in self.db.execute(statement).all():
-                tipo_operacion, tipo_comprobante, serie, numero = tuple(fila)
-                existentes.add((
-                    tipo_operacion,
-                    tipo_comprobante,
-                    str(serie).strip().upper(),
-                    str(numero).strip().upper(),
-                ))
+                existentes.add(mapa[fila[0]])
         return existentes
 
     def previsualizar(self, empresa_id, contenido, filename):

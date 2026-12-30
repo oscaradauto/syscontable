@@ -685,3 +685,27 @@ SOL adicionales en el escritorio para un visor web.
   `b7c3e19a5420`). Crea únicamente `cuentas_contables` y
   `clasificaciones_contables`; no cambia los comprobantes existentes.
   El instalador ya incluye el mecanismo de upgrade de Alembic.
+
+### Importar consultas SIRE a compras y ventas (local)
+
+Desde el detalle TXT/ZIP de RVIE o RCE (propuesta no presentada o registro
+presentado), usar **Importar a ventas/compras**, confirmar que la descarga
+está expresada en PEN y **Previsualizar importación**. Elegir los nuevos
+comprobantes y guardar en MySQL. Luego abrir **Comprobantes > Ver comprobantes
+registrados** y elegir libro y período. Las cuentas previamente asignadas
+se recuperan por la misma identidad contable; todavía no se crean asientos.
+
+El proceso conserva la fila original, CAR, ticket informado y huella del
+archivo en el comprobante. No valida la autenticidad de un archivo abierto
+localmente ni lo presenta ante SUNAT. No modifica los registros existentes.
+En compras distingue proveedores; la identidad normaliza ceros iniciales
+del correlativo. La migración requiere una copia de seguridad y se detiene
+si existen colisiones de identidad preexistentes (no elimina filas).
+
+Alcance de importación automática: facturas, boletas y notas de crédito/débito
+con referencias completas, importes ordinarios en PEN y total que cuadra
+exactamente. Moneda extranjera, rangos, descuentos, exportación, IVAP, compras
+no gravadas sin desglose equivalente y otros casos no representables quedan
+para revisión manual; los TXT originales siguen disponibles para exportación.
+No confirma obligaciones tributarias ni ejecuta aceptación, complementación,
+reemplazo o presentación en SUNAT.

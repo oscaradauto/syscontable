@@ -68,6 +68,15 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.assertEqual(resultado["filas"][0]["estado"], "VALIDO")
         self.assertEqual(resultado["filas"][1]["estado"], "DUPLICADO_ARCHIVO")
 
+    def test_compras_mismo_correlativo_proveedores_distintos(self):
+        contenido = crear_csv([
+            ["COMPRA", "01", "F001", "100", "6", "20123456789", "PROVEEDOR", "29/12/2026", "118.00"],
+            ["COMPRA", "01", "F001", "000100", "6", "20987654321", "OTRO", "29/12/2026", "118.00"],
+        ])
+        with patch.object(self.service, "_claves_existentes", return_value=set()):
+            resultado = self.service.previsualizar(1, contenido, "compras.csv")
+        self.assertEqual(resultado["validos"], 2)
+
     def test_detecta_comprobante_que_ya_existe_en_base_de_datos(self):
         contenido = crear_csv([
             ["VENTA", "01", "F001", "100", "6", "20123456789", "CLIENTE", "29/12/2026", "118.00"],
@@ -121,8 +130,9 @@ class ComprobanteImportServiceTests(unittest.TestCase):
         self.assertEqual(resultado["filas"][0]["datos"]["codigo_moneda"], "PEN")
 
     def test_normaliza_claves_existentes_para_comparacion(self):
+        from backend.app.core.identidad_comprobante import clave_comprobante, huella_clave
         self.db.execute.return_value.all.return_value = [
-            ("VENTA", "01", "f001", "100"),
+            (huella_clave(clave_comprobante("VENTA", "01", "f001", "000100", "")),),
         ]
         claves = self.service._claves_existentes(
             1,
