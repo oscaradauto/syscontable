@@ -173,7 +173,10 @@ class BuzonView(QWidget):
     def _fill_login(self):
         if self._filling or self._portal is None or not self._portal.is_login():
             return
-        if self._pending is None or monotonic() >= self._expires_at:
+        if self._pending is None:
+            # Un segundo clic no cambia el estado ni vuelve a entregar datos.
+            return
+        if monotonic() >= self._expires_at:
             self._expire_credentials()
             return
         # Un intento por conexión de SIRE. No conservar el secreto aunque el DOM
