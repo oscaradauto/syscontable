@@ -41,6 +41,7 @@ class SireRoutesTests(unittest.TestCase):
         inst.solicitar.assert_called_once_with(7, "rvie", "202611")
         inst.consultar.side_effect = SunatApiError("Error SUNAT", 502)
         self.assertEqual(self.client.get(self.path+"/tickets/202603080000084").status_code, 502)
+        inst.consultar.assert_called_once_with(7, "rvie", "202611", "202603080000084", True)
         self.assertEqual(self.client.post(self.path.replace("rvie","otro")+"/tickets").status_code, 422)
 
     @patch("backend.app.api.routes.sire_propuestas.SireConciliacionService")

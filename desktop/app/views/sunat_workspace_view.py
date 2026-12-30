@@ -109,9 +109,8 @@ class SunatWorkspaceView(QWidget):
             ("⌂   Resumen", 0),
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
-            ("⇢   Guías de remisión", 3),
-            ("▤   Comprobantes", 4),
-            ("↻   Actualizar sistema", 5),
+            ("▤   Comprobantes", 3),
+            ("↻   Actualizar sistema", 4),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -150,7 +149,6 @@ class SunatWorkspaceView(QWidget):
         self.cpe_view = CpeView(self.empresa_id, self.api)
         self.cpe_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.cpe_view)
-        self.pages.addWidget(self._build_gre_page())
         self.comprobantes_view = ComprobanteImportView(
             self.empresa_id, self.empresa_label, api_client=self.api
         )
@@ -212,7 +210,7 @@ class SunatWorkspaceView(QWidget):
         for title, detail in [
             ("SIRE", "Consulta de períodos RVIE y RCE."),
             ("Consulta CPE", "Verificación de validez de comprobantes."),
-            ("GRE", "Guías de remisión electrónica."),
+            ("Comprobantes", "Importación y revisión de compras y ventas."),
         ]:
             panel, panel_layout = self._panel(title, detail)
             modules.addWidget(panel)
@@ -224,22 +222,6 @@ class SunatWorkspaceView(QWidget):
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
-        layout.addStretch()
-        return page
-
-    def _build_gre_page(self):
-        page, layout = self._page_shell(
-            "Guías de remisión electrónica",
-            "Gestión de guías de remisión remitente y transportista.",
-        )
-        panel, panel_layout = self._panel(
-            "Módulo en desarrollo",
-            "La autenticación GRE está contemplada en la arquitectura, pero todavía "
-            "no se ha completado ni validado el flujo de emisión y consulta. "
-            "Este acceso se habilitará cuando terminemos su integración con SUNAT.",
-        )
-        panel_layout.addWidget(QLabel("Estado: pendiente de implementación"))
-        layout.addWidget(panel)
         layout.addStretch()
         return page
 

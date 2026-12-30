@@ -174,6 +174,40 @@ ausentes en la respuesta. Cambiar de libro requiere una nueva consulta.
 Esta pantalla solo consulta información; no presenta, acepta ni modifica registros
 en SUNAT ni guarda datos en MySQL.
 
+## Descarga y consulta de compras y ventas (fase 1)
+
+La opción **Ver y descargar comprobantes** (período presentado) o **Ver y descargar
+propuesta SUNAT** (no presentado) se habilita tras recuperar el ticket correspondiente.
+Desde esa vista se puede revisar el detalle de las filas, guardar el TXT original
+(uno o todos los archivos), conservar el ZIP de descarga y exportar un Excel `.xlsx`
+con encabezados, filtros y totales informativos. Los botones de preparación y exportación
+solo aparecen cuando existe información para la acción; GRE no se muestra en el menú
+hasta que disponga de una función operativa.
+
+- Los TXT se guardan byte a byte, sin añadir campos ni transformar su codificación.
+  Cuando hay varias partes se conserva cada TXT por separado y el ZIP agrupador
+  mantiene las partes originales. No se sobreescriben los TXT de una carpeta al
+  guardar varias partes.
+- El Excel incluye Resumen, Comprobantes cuando se reconoce su estructura y una hoja
+  por TXT recuperado con los campos originales. Los importes interpretados se agregan
+  por código de moneda del comprobante, sin conversión ni certificación fiscal;
+  las notas mantienen su signo, se señalan duplicados, campos faltantes y diferencias
+  aritméticas. Los códigos y textos externos se escriben como texto, no como fórmulas.
+- La columna Cuenta contable queda disponible para completar en el Excel. No se guarda
+  ni asigna una cuenta en MySQL: el catálogo y clasificación contable corresponden a
+  la siguiente fase. No se alteran TXT oficiales ni se generan asientos.
+- El detalle del registro presentado se reconoce únicamente con el prefijo de campos
+  RUC/período/CAR y la estructura comprobable de los anexos RVIE 2 y RCE 8. Para un
+  TXT no reconocido se conservan y exportan los campos originales, sin inventar
+  conceptos ni totales. No se interpreta el registro presentado como propuesta de
+  conciliación. Los ejemplos de pruebas son sintéticos; falta probar los formatos
+  reales recibidos de SUNAT para los cuatro casos (RVIE/RCE presentado/no presentado).
+- Si SUNAT informa expresamente una propuesta sin comprobantes y no entrega archivo,
+  se puede exportar el Excel de la consulta, pero no se fabrica un TXT original.
+- Al consultar el ticket de propuesta, la API local devuelve el archivo original
+  además de la comparación. Reinicia el backend y escritorio después de actualizar.
+  No hay nuevas migraciones, escrituras en SUNAT ni cambios de credenciales.
+
 ## Revisión de propuesta SIRE contra MySQL
 
 1. En **SIRE · RVIE / RCE**, consulta los períodos, selecciona el ejercicio y
@@ -196,7 +230,7 @@ en SUNAT ni guarda datos en MySQL.
    de carga SUNAT ni ejecuta la decisión en SUNAT**. No registra un preliminar,
    no presenta libros y no modifica MySQL.
 5. Para retomar una revisión, vuelve a seleccionar la misma empresa, libro y
-   período, pulsa **Abrir borrador JSON** y selecciona el archivo guardado.
+   período, pulsa **Abrir borrador local** y selecciona el archivo guardado.
    Se valida el RUC contra la empresa activa y se recuperan comparación,
    filtros disponibles y decisión. Los importes corresponden a la instantánea
    anterior; para datos actualizados consulta de nuevo SUNAT/MySQL.

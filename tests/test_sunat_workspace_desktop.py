@@ -203,12 +203,12 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertEqual(new_importer._contenido, b"")
         self.assertEqual(new_importer.table.rowCount(), 0)
 
-    def test_menu_sin_buzon_y_navegacion_completa(self):
+    def test_menu_solo_modulos_operativos_y_navegacion_completa(self):
         view = self._connection()
         self._login(view, 7)
         workspace = view.workspace
         names = ["Resumen", "SIRE · RVIE / RCE", "Consulta de CPE",
-                 "Guías de remisión", "Comprobantes", "Actualizar sistema"]
+                 "Comprobantes", "Actualizar sistema"]
         self.assertEqual(len(workspace.nav_buttons), len(names))
         self.assertEqual(workspace.pages.count(), len(names))
         self.assertFalse(hasattr(workspace, "buzon_view"))
@@ -223,8 +223,9 @@ class WorkspaceDesktopTests(unittest.TestCase):
                                 for other in workspace.nav_buttons if other is not button))
         self.assertIs(workspace.pages.widget(1), workspace.sire_view)
         self.assertIs(workspace.pages.widget(2), workspace.cpe_view)
-        self.assertIs(workspace.pages.widget(4), workspace.comprobantes_view)
-        self.assertIs(workspace.pages.widget(5), workspace.update_view)
+        self.assertIs(workspace.pages.widget(3), workspace.comprobantes_view)
+        self.assertIs(workspace.pages.widget(4), workspace.update_view)
+        self.assertFalse(any("Guías de remisión" in button.text() for button in workspace.nav_buttons))
         self.assertTrue(all(not field.text() for field in (
             view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))
         workspace.logout_button.click()

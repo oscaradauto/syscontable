@@ -305,12 +305,31 @@ class SireConciliacionService(SunatApiService):
             raise SunatApiError("SUNAT no devolvió un ticket de descarga reconocible.") from exc
         return {"ticket": ticket, "estado": "Solicitado", "listo": False}
 
-    def consultar(self, empresa_id, libro, periodo, ticket):
+    def consultar(self, empresa_id, libro, periodo, ticket, incluir_original=False):
         empresa = self._obtener_empresa_activa(empresa_id)
         estado, archivos = self._consultar_archivos(empresa_id, libro, periodo, ticket, "10")
         if archivos is None:
             return estado
-        return dict(estado, comparacion=self._comparar(empresa, libro, periodo, archivos))
+        resultado = dict(estado, comparacion=self._comparar(empresa, libro, periodo, archivos))
+        if incluir_original:
+            resultado.update(self._originales(archivos))
+        return resultado
+
+    @staticmethod
+    def _originales(archivos):
+        # Conservar una única descarga tal cual. Si SUNAT devuelve partes, crear
+        # una envoltura local sin modificar el contenido original de cada parte.
+        if len(archivos) == 1:
+            contenido = archivos[0]
+        else:
+            buffer = BytesIO()
+            with ZipFile(buffer, "w") as z:
+                for i, archivo in enumerate(archivos, 1):
+                    extension = "zip" if is_zipfile(BytesIO(archivo)) else "txt"
+                    z.writestr(f"parte_{i:03d}.{extension}", archivo)
+            contenido = buffer.getvalue()
+        return {"archivo_b64": b64encode(contenido).decode("ascii"),
+                "partes": len(archivos), "extension": "zip" if is_zipfile(BytesIO(contenido)) else "txt"}
 
     def solicitar_registro_rvie(self, empresa_id, periodo):
         # Manual RVIE v29, 5.27: descarga del libro por período (proceso 23).
@@ -344,22 +363,13 @@ class SireConciliacionService(SunatApiService):
         return self._consultar_registro(empresa_id, "rce", periodo, ticket, "70")
 
     def _consultar_registro(self, empresa_id, libro, periodo, ticket, proceso):
-        self._obtener_empresa_activa(empresa_id)
+        empresa = self._obtener_empresa_activa(empresa_id)
         estado, archivos = self._consultar_archivos(empresa_id, libro, periodo, ticket, proceso)
         if archivos is None:
             return estado
         # No interpretar el formato de libro presentado como propuesta.
-        # Entregar el ZIP original, o agrupar partes ZIP sin extraerlas.
-        if len(archivos) == 1:
-            contenido = archivos[0]
-        else:
-            buffer = BytesIO()
-            with ZipFile(buffer, "w") as z:
-                for i, archivo in enumerate(archivos, 1):
-                    z.writestr(f"parte_{i:03d}.zip", archivo)
-            contenido = buffer.getvalue()
-        return dict(estado, archivo_b64=b64encode(contenido).decode("ascii"),
-                    partes=len(archivos), empresa_id=empresa_id, periodo=periodo, libro=libro)
+        return dict(estado, **self._originales(archivos), empresa_id=empresa_id,
+                    periodo=periodo, libro=libro, ruc=empresa.ruc)
 
     def _consultar_archivos(self, empresa_id, libro, periodo, ticket, proceso):
         validar_periodo(periodo)

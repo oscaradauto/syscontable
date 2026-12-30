@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.services.sire_archivo_local import inspeccionar_archivo, guardar_archivo_exacto
 from desktop.app.views.sire_archivo_preview import SireArchivoPreview
+from desktop.app.services.sire_descarga import MAX_PAQUETE, preparar_consulta
+from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
 from desktop.app.services.sire_revision_local import (
     anotar_historial, guardar_borrador, leer_borrador, leer_historial, ruta_historial, verificar_preparacion, exportar_revision_csv,
 )
@@ -34,6 +36,18 @@ DECISIONES = {
     "REEMPLAZAR": "Considerar los comprobantes locales como candidatos al reemplazo de la propuesta completa.",
 }
 POR_PAGINA = 150
+
+
+def _original_desde_respuesta(result):
+    encoded = result.get("archivo_b64")
+    if not isinstance(encoded, str) or len(encoded) > (MAX_PAQUETE + 2) // 3 * 4:
+        raise ValueError("Descarga original no disponible o demasiado grande.")
+    data = b64decode(encoded, validate=True)
+    if not data or len(data) > MAX_PAQUETE:
+        raise ValueError("Descarga original vacía o demasiado grande.")
+    if not is_zipfile(BytesIO(data)) and (result.get("extension") != "txt" or data.startswith(b"PK") or b"\x00" in data):
+        raise ValueError("No se recibió un TXT/ZIP reconocible.")
+    return data
 
 
 def generar_borrador(comparacion, decision, fuente):
@@ -136,6 +150,9 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self._op = None
         self._zip_descargado = None
         self._source = ""
+        self._original = None
+        self._nombre_original = "registro.txt"
+        self._pending_file = None
         self._filtered = []
         self._page = 0
         self.setWindowTitle(f"Revisión de propuesta {libro.upper()} · {periodo}" + (" · SIMULACIÓN" if simulado else ""))
@@ -178,13 +195,13 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         controls.addWidget(self.file_button)
         layout.addLayout(controls)
         acciones = QHBoxLayout()
-        self.resume_button = QPushButton("Abrir borrador JSON")
+        self.resume_button = QPushButton("Abrir borrador local")
         self.resume_button.clicked.connect(self._open_draft)
         acciones.addWidget(self.resume_button)
         self.history_button = QPushButton("Historial local")
         self.history_button.clicked.connect(self._mostrar_historial)
         acciones.addWidget(self.history_button)
-        self.operations_button = QPushButton("Operaciones de prueba" if simulado else "Operaciones MySQL")
+        self.operations_button = QPushButton("Operaciones de prueba" if simulado else "Preparaciones guardadas")
         self.operations_button.clicked.connect(self._listar_operaciones)
         acciones.addWidget(self.operations_button)
         # La consulta de reportes históricos sigue siendo de solo lectura y
@@ -287,6 +304,10 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.export_button = QPushButton("Exportar candidatos CSV")
         self.export_button.clicked.connect(self._exportar_candidatos)
         pages.insertWidget(1, self.export_button)
+        self.consulta_button = QPushButton("Ver y descargar propuesta SUNAT")
+        self.consulta_button.setObjectName("primary")
+        self.consulta_button.clicked.connect(self._mostrar_consulta)
+        pages.insertWidget(0, self.consulta_button)
         self.close_button = QPushButton("Cerrar")
         self.close_button.clicked.connect(self.reject)
         decision_row.addWidget(self.close_button)
@@ -601,6 +622,23 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.close_button.setEnabled(not self._busy)
         self.previous.setEnabled(ready and self._page > 0)
         self.next.setEnabled(ready and (self._page + 1) * POR_PAGINA < len(self._filtered))
+        # Mostrar acciones de preparación y exportación únicamente en su contexto.
+        self.consulta_button.setVisible(self._comparison is not None and not self.simulado and not self._recuperado)
+        self.consulta_button.setEnabled(ready and not self.simulado and not self._recuperado)
+        self.review_button.setVisible(bool(op))
+        self.validation_button.setVisible(bool(op.get("archivo") or op.get("errores_archivo")))
+        archivo_disponible = bool(self._comparison is not None and not self._recuperado
+                                  and op.get("archivo") and op.get("estado") == "LISTO"
+                                  and self.decision.currentData() == op.get("accion"))
+        self.preview_button.setVisible(archivo_disponible)
+        self.zip_button.setVisible(archivo_disponible)
+        decision = self.decision.currentData()
+        self.save_button.setVisible(self._comparison is not None and not self.simulado and bool(decision))
+        self.preflight_button.setVisible(self._comparison is not None and bool(decision))
+        self.export_button.setVisible(self._comparison is not None and not self.simulado and decision in ("COMPLEMENTAR", "REEMPLAZAR") and not self._recuperado)
+        self.detail_button.setVisible(self.table.rowCount() > 0)
+        self.previous.setVisible(len(self._filtered) > POR_PAGINA)
+        self.next.setVisible(len(self._filtered) > POR_PAGINA)
 
     def _clear(self):
         self._comparison = None
@@ -608,6 +646,9 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self._op = None
         self._zip_descargado = None
         self._source = ""
+        self._original = None
+        self._nombre_original = "registro.txt"
+        self._pending_file = None
         self._filtered = []
         self._page = 0
         self.table.setRowCount(0)
@@ -637,6 +678,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self._buttons()
 
     def _error(self, message):
+        self._pending_file = None
         self._finish()
         self.message.setText(f"No se pudo completar: {message}")
         self._anotar("Revisión de propuesta", "Error", self.ticket.text().strip())
@@ -666,7 +708,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
 
     def _ticket_result(self, result):
         self._finish()
-        if not isinstance(result, dict):
+        if not isinstance(result, dict) or result.get("ticket") != self.ticket.text().strip():
             self.message.setText("Respuesta de ticket no reconocida.")
             return
         if result.get("listo") is not True:
@@ -676,6 +718,12 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
             return
         self._show_comparison(result.get("comparacion"), f"Ticket SUNAT {result.get('ticket', '')}")
         if self._comparison is not None:
+            if result.get("archivo_b64") is not None:
+                try:
+                    self._original = _original_desde_respuesta(result)
+                    self._nombre_original = f"{self.libro.upper()}_{self.periodo}_propuesta.txt"
+                except (ValueError, TypeError):
+                    self.message.setText(self.message.text() + " El archivo original no está disponible; puedes exportar los campos comparados.")
             self._anotar("Consultar propuesta", "Comparación completada", self.ticket.text().strip())
 
     def _open_file(self):
@@ -694,13 +742,16 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self._filename = Path(path).name
         self._start(self.api.comparar_propuesta_archivo,
                     (self.empresa_id, self.libro, self.periodo, Path(path).name, data),
-                    self._file_result,
-                    "Leyendo el archivo y comparando con MySQL...")
+                    self._file_result, "Leyendo el archivo y comparando con MySQL...")
+        self._pending_file = data
 
     def _file_result(self, result):
+        data, self._pending_file = self._pending_file, None
         self._finish()
         self._show_comparison(result, f"Archivo seleccionado: {self._filename}")
         if self._comparison is not None:
+            self._original = data
+            self._nombre_original = self._filename
             self._anotar("Abrir propuesta", "Comparación completada")
 
     def _open_draft(self):
@@ -722,6 +773,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         if self._comparison is None:
             return
         self._recuperado = True
+        self._buttons()
         self.decision.setCurrentIndex(self.decision.findData(result["decision"]))
         self.message.setText(f"Borrador recuperado. Comparación guardada el {result['comparacion']['fecha_comparacion_utc']}. "
                              "Es una instantánea; vuelve a consultar SUNAT y MySQL antes de decidir.")
@@ -734,6 +786,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
                 or result.get("libro") != self.libro or result.get("periodo") != self.periodo):
             self.message.setText("La API devolvió una comparación que no corresponde a esta sesión.")
             return
+        self._original = None
+        self._nombre_original = "registro.txt"
         self._comparison, self._source = dict(result), source
         self._comparison.setdefault("fecha_comparacion_utc", datetime.now(timezone.utc).isoformat())
         self.message.setText(f"{source} · RUC {result['ruc']}. Comparación completada. Doble clic sobre una fila para ver sus datos.")
@@ -741,6 +795,18 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.summary.setText(" · ".join(f"{ESTADOS[k][0]}: {conteos.get(k, 0)}" for k in ESTADOS))
         self.scope.setText(result["criterio_local"] + " Coincide solo en identidad, fecha, moneda, base, IGV y total. Verifica que el ticket/archivo no tenga filtros.")
         self._filter_rows()
+
+    def _mostrar_consulta(self):
+        if self._busy or self._comparison is None or self._recuperado or self.simulado:
+            return
+        try:
+            consulta = preparar_consulta(self.libro, self.periodo, self._comparison["ruc"],
+                "PROPUESTA NO PRESENTADA", self.ticket.text().strip(), self._original,
+                self._nombre_original, self._comparison)
+        except (ValueError, OSError) as exc:
+            self.message.setText(f"No se pudo abrir el detalle de la propuesta: {exc}")
+            return
+        SireConsultaDialog(consulta, self).exec()
 
     def _filter_rows(self, *_):
         if not self._comparison:
@@ -941,8 +1007,10 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self._busy = False
         self._task = None
         self._archivo = None
+        self._ruc = ""
+        self._extension = "zip"
         self.setWindowTitle(f"Registro presentado {libro.upper()} · {periodo}")
-        self.resize(780, 270)
+        self.resize(1030, 300)
         layout = QVBoxLayout(self)
         title = QLabel(f"Registro presentado {libro.upper()} · {periodo[:4]} / {periodo[4:]}")
         title.setObjectName("pageTitle")
@@ -981,6 +1049,10 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self.save_button = QPushButton("Guardar ZIP")
         self.save_button.clicked.connect(self._save)
         controls.addWidget(self.save_button)
+        self.consulta_button = QPushButton("Ver y descargar comprobantes")
+        self.consulta_button.setObjectName("primary")
+        self.consulta_button.clicked.connect(self._mostrar_consulta)
+        controls.addWidget(self.consulta_button)
         layout.addLayout(controls)
         self.history_button = QPushButton("Historial local")
         self.history_button.clicked.connect(self._mostrar_historial)
@@ -1003,7 +1075,12 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self.check_button.setEnabled(not self._busy and self.ticket.text().strip().isascii()
                                      and self.ticket.text().strip().isdigit()
                                      and 10 <= len(self.ticket.text().strip()) <= 20)
-        self.save_button.setEnabled(not self._busy and self._archivo is not None)
+        disponible = self._archivo is not None
+        self.save_button.setEnabled(not self._busy and disponible)
+        self.save_button.setVisible(disponible)
+        self.consulta_button.setVisible(disponible)
+        self.consulta_button.setEnabled(not self._busy and disponible)
+        self.save_button.setText("Guardar ZIP original" if self._extension == "zip" else "Guardar TXT original")
 
     def _moneda_changed(self, *_):
         self.ticket.clear()
@@ -1013,6 +1090,7 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
 
     def _ticket_edited(self, *_):
         self._archivo = None
+        self._ruc = ""
         self._buttons()
 
     def reject(self):
@@ -1029,6 +1107,7 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         if self._busy:
             return
         self._archivo = None
+        self._ruc = ""
         self._busy = True
         self.message.setText(message)
         self._buttons()
@@ -1084,23 +1163,34 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
             self.message.setText("El archivo no corresponde a la empresa o al período seleccionado.")
             return
         try:
-            data = b64decode(result["archivo_b64"], validate=True)
-            if not is_zipfile(BytesIO(data)):
-                raise ValueError("ZIP no válido")
+            data = _original_desde_respuesta(result)
         except (KeyError, ValueError, TypeError):
-            self.message.setText("SUNAT no devolvió un archivo ZIP reconocible.")
+            self.message.setText("SUNAT no devolvió un archivo TXT/ZIP reconocible.")
             return
         self._archivo = data
-        self.message.setText("Registro listo. Guarda el ZIP en tu equipo. "
-                             "No se ha interpretado como propuesta ni se ha comparado con MySQL.")
-        self._anotar("Consultar registro", "ZIP recibido", self.ticket.text().strip())
+        self._ruc = str(result.get("ruc") or "")
+        self._extension = "zip" if is_zipfile(BytesIO(data)) else "txt"
+        self.message.setText("Registro listo. Pulsa Ver y descargar comprobantes para revisar el detalle y exportar TXT o Excel.")
+        self._anotar("Consultar registro", "Archivo recibido", self.ticket.text().strip())
         self._buttons()
+
+    def _mostrar_consulta(self):
+        if self._busy or self._archivo is None:
+            return
+        try:
+            consulta = preparar_consulta(self.libro, self.periodo, self._ruc, "REGISTRO PRESENTADO",
+                self.ticket.text().strip(), self._archivo, f"{self.libro.upper()}_{self.periodo}_registro.txt")
+        except (ValueError, OSError) as exc:
+            self.message.setText(f"No se pudo abrir el detalle del registro: {exc}")
+            return
+        SireConsultaDialog(consulta, self, mostrar_zip=False).exec()
 
     def _save(self):
         if self._archivo is None or self._busy:
             return
         path, _ = QFileDialog.getSaveFileName(self, f"Guardar registro {self.libro.upper()} presentado",
-            f"{self.libro.upper()}_{self.periodo}_{self.ticket.text().strip()}.zip", "ZIP (*.zip)")
+            f"{self.libro.upper()}_{self.periodo}_{self.ticket.text().strip()}.{self._extension}",
+            f"{self._extension.upper()} (*.{self._extension})")
         if not path:
             return
         try:
@@ -1108,5 +1198,5 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         except OSError as exc:
             QMessageBox.warning(self, "Descarga del registro", f"No se pudo guardar: {exc}")
             return
-        self.message.setText("ZIP guardado en tu equipo. Sin cambios en SUNAT ni MySQL.")
-        self._anotar("Guardar registro", "ZIP guardado", self.ticket.text().strip())
+        self.message.setText("Archivo original guardado. Sin cambios en SUNAT ni MySQL.")
+        self._anotar("Guardar registro", "Archivo guardado", self.ticket.text().strip())

@@ -32,7 +32,7 @@ def solicitar_ticket(empresa_id: int, libro: Libro, periodo: str, db: Session = 
 @router.get("/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/tickets/{ticket}")
 def consultar_ticket(empresa_id: int, libro: Libro, periodo: str, ticket: str,
                      db: Session = Depends(get_db)):
-    return _ejecutar(SireConciliacionService(db).consultar, empresa_id, libro, periodo, ticket)
+    return _ejecutar(SireConciliacionService(db).consultar, empresa_id, libro, periodo, ticket, True)
 
 
 @router.post("/{empresa_id}/sunat/sire/{libro}/{periodo}/propuesta/comparar-archivo")
