@@ -531,7 +531,8 @@ backend. La migración `a6c2e9b4d710` agrega únicamente la tabla
 
 Para consultar, ingresa RUC del emisor,
 tipo (01/03/07/08), serie, correlativo, fecha de emisión y monto total del
-documento electrónico. Pulsa **Consultar validez**. El monto es obligatorio
+documento electrónico. Escribe ocho cifras en la fecha; las barras se completan
+automáticamente (dd/mm/aaaa). Pulsa **Consultar validez**. El monto es obligatorio
 en esta pantalla y se transmite en formato decimal con dos cifras, sin
 redondear ni convertir la moneda. Usa el importe del documento, no el
 importe contable de una nota ni el saldo pendiente.
@@ -554,6 +555,31 @@ Referencia: [Manual oficial del servicio web de consulta integrada](https://cpe.
 secciones B, C y anexo. Las pruebas automatizadas usan respuestas simuladas;
 la habilitación de permisos y la consulta real deben verificarse en el equipo
 del usuario.
+
+### Consulta masiva de CPE
+
+Desde **Consulta de CPE**, pulsa **Consulta masiva**. Guarda la plantilla CSV
+o pega desde Excel una tabla con estas seis columnas, en el mismo orden:
+`ruc_emisor;tipo;serie;numero;fecha_emision;importe_total`.
+Carga CSV UTF-8 (coma o punto y coma) o pega una tabla de Excel con encabezado.
+Completa exactamente los datos del CPE original; no uses importes convertidos
+ni envíes credenciales en el archivo. Se admiten códigos 01, 03, 07 y 08
+(y sus equivalentes sin el cero inicial); la fecha puede tener barras, ocho
+dígitos o formato ISO.
+
+El lote se valida íntegramente antes de realizar consultas, con máximo 100
+comprobantes distintos y 256 KiB por archivo (límites locales de Syscontable,
+no cuotas de SUNAT). Revisa la tabla y pulsa **Consultar pendientes**.
+Se utiliza la API individual de consulta, de manera secuencial, con pausa
+de un segundo entre documentos y la empresa activa. Se muestra el resultado
+de cada documento, incluidos errores y observaciones.
+
+**Detener** espera el resultado de la solicitud en curso y deja las siguientes
+pendientes. Ante un error técnico se pausa el lote sin reintentos automáticos.
+Puedes consultar pendientes o exportar resultados parciales en CSV (se
+neutralizan fórmulas). La lista reside temporalmente en memoria y no modifica
+comprobantes locales ni registros de SUNAT. No requiere otra migración.
+
 
 ### Archivo personal de credenciales SUNAT (opcional)
 

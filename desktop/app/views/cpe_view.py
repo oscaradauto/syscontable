@@ -12,6 +12,7 @@ from backend.app.core.cpe import (
     etiqueta_estado, normalizar_respuesta_cpe, preparar_consulta_cpe,
 )
 from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.views.cpe_batch_dialog import CpeBatchDialog
 
 
 class _ConsultaSignals(QObject):
@@ -115,7 +116,7 @@ class CpeView(QWidget):
         layout.setSpacing(14)
         layout.addWidget(_label("Consulta de CPE", "pageTitle"))
         layout.addWidget(_label(
-            "Verifica un comprobante electrónico en SUNAT. No emite, anula ni modifica registros.",
+            "Verifica comprobantes electrónicos en SUNAT. No emite, anula ni modifica registros.",
             "subtitle"))
 
         credentials, credentials_layout = _panel("Acceso a Consulta CPE")
@@ -147,7 +148,8 @@ class CpeView(QWidget):
         self.numero = QLineEdit()
         self.numero.setPlaceholderText("Hasta 8 dígitos")
         self.fecha = QLineEdit()
-        self.fecha.setPlaceholderText("dd/mm/aaaa")
+        self.fecha.setInputMask("00/00/0000;_")
+        self.fecha.setToolTip("Escribe día, mes y año (8 dígitos); las barras se completan automáticamente.")
         self.monto = QLineEdit()
         self.monto.setPlaceholderText("Ej. 118.00")
         for title, widget in (
@@ -169,6 +171,9 @@ class CpeView(QWidget):
         self.consult_button.clicked.connect(self.consultar)
         actions.addWidget(self.consult_button, 1)
         actions.addWidget(self.clear_button)
+        self.batch_button = QPushButton("Consulta masiva")
+        self.batch_button.clicked.connect(self.abrir_lote)
+        actions.addWidget(self.batch_button)
         content.addLayout(actions)
         layout.addWidget(panel)
 
@@ -235,6 +240,18 @@ class CpeView(QWidget):
         self._task.signals.result.connect(self._show_result)
         self._task.signals.error.connect(self._show_error)
         QThreadPool.globalInstance().start(self._task)
+
+    def abrir_lote(self):
+        if self._busy:
+            return
+        dialog = CpeBatchDialog(self.empresa_id, self.api, self)
+        self._set_busy(True)
+        self.consult_button.setText("Consultar validez")
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+            self._set_busy(False)
 
     def _pedir_credenciales(self):
         dialog = QDialog(self)
@@ -317,7 +334,7 @@ class CpeView(QWidget):
 
     def _set_busy(self, busy):
         self._busy = busy
-        for widget in (*self.inputs, self.tipo, self.consult_button, self.clear_button, self.config_button):
+        for widget in (*self.inputs, self.tipo, self.consult_button, self.clear_button, self.config_button, self.batch_button):
             widget.setEnabled(not busy)
         self.consult_button.setText("Consultando..." if busy else "Consultar validez")
         self.busy_changed.emit(busy)

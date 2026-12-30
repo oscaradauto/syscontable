@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
+from desktop.app.views.cpe_batch_dialog import CpeBatchDialog
+from desktop.app.services.cpe_batch import leer_lote, CAMPOS
 
 
 class CpeDesktopTests(unittest.TestCase):
@@ -70,6 +72,63 @@ class CpeDesktopTests(unittest.TestCase):
         self.view.numero.setText("2")
         self.assertEqual(self.view.estado_cp.text(), "—")
 
+    def test_fecha_autocompleta_separadores_y_rechaza_fecha_imposible(self):
+        self.view.fecha.clear()
+        self.view.fecha.setCursorPosition(0)
+        QTest.keyClicks(self.view.fecha, "15122023")
+        self.assertEqual(self.view.fecha.text(), "15/12/2023")
+        self.assertTrue(self.view.fecha.hasAcceptableInput())
+        self.view.fecha.setText("31/02/2026")
+        self.view.consult_button.click()
+        self.api.consultar_validez_cpe.assert_not_called()
+        self.assertIn("fecha", self.view.status.text())
+
+    def test_lote_muestra_resultados_y_reanuda_solo_pendientes(self):
+        dialog = CpeBatchDialog(7, self.api, self.view)
+        filas = leer_lote(";".join(CAMPOS) +
+            "\n20987654321;01;F001;1;15/12/2026;118.00"
+            "\n20987654321;03;B001;2;15/12/2026;20.00"
+            "\n20987654321;03;B001;3;15/12/2026;30.00")
+        aceptado = {"success": True, "data": {
+            "estadoCp": "1", "estadoRuc": "00", "condDomiRuc": "00"}}
+        self.api.consultar_validez_cpe.side_effect = [
+            aceptado, SunatApiError("HTTP 429"), aceptado,
+            {"success": True, "data": {"estadoCp": "0"}}]
+
+        def esperar():
+            for _ in range(200):
+                self.app.processEvents()
+                if not dialog.busy:
+                    break
+                QTest.qWait(10)
+            self.assertFalse(dialog.busy)
+
+        try:
+            dialog._mostrar_lote(filas)
+            self.assertEqual(dialog.table.rowCount(), 3)
+            self.api.consultar_validez_cpe.assert_not_called()
+            with patch("desktop.app.services.cpe_batch.PAUSA_SEGUNDOS", 0):
+                dialog.start_button.click()
+                esperar()
+                self.assertEqual(dialog.table.item(0, 7).text(), "Aceptado (1)")
+                self.assertEqual(dialog.table.item(1, 6).text(), "Error de consulta")
+                self.assertEqual(dialog.table.item(2, 6).text(), "Pendiente")
+                self.assertTrue(dialog.export_button.isEnabled())
+                self.assertTrue(dialog.start_button.isEnabled())
+                dialog.start_button.click()
+                esperar()
+            self.assertEqual(dialog.table.item(2, 7).text(), "No existe (0)")
+            self.assertEqual(dialog.progress.value(), 3)
+            self.assertFalse(dialog.start_button.isEnabled())
+            self.assertEqual([c.args for c in self.api.consultar_validez_cpe.call_args_list],
+                             [(7, filas[0]), (7, filas[1]), (7, filas[1]), (7, filas[2])])
+        finally:
+            dialog.detener()
+            QThreadPool.globalInstance().waitForDone(5000)
+            self.app.processEvents()
+            dialog.close()
+            dialog.deleteLater()
+
     def test_dato_invalido_no_envia(self):
         self.view.monto.clear()
         self.view.consult_button.click()
@@ -85,7 +144,8 @@ class CpeDesktopTests(unittest.TestCase):
         self.assertIn("123", self.view.status.text())
         self.assertEqual(self.view.estado_cp.text(), "—")
         self.view.clear_button.click()
-        self.assertTrue(all(not f.text() for f in self.view.inputs))
+        self.assertTrue(all(not f.text() for f in self.view.inputs if f is not self.view.fecha))
+        self.assertFalse(self.view.fecha.hasAcceptableInput())
         self.assertNotIn("123", self.view.status.text())
 
     def test_registra_acceso_cpe_por_empresa_sin_reautenticar_sire(self):
