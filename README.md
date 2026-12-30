@@ -577,3 +577,25 @@ ocultos en el formulario y se limpian al cambiar de empresa o autenticar.
 Usa nombres ignorados por Git (por ejemplo, `credenciales.txt`); esto no
 protege archivos previamente rastreados ni nombres arbitrarios. No se
 requieren migraciones ni cambios en la configuración de SIRE/CPE.
+
+### Buzón electrónico SUNAT
+
+Después de conectar con SIRE, selecciona **Buzón SUNAT** en el menú lateral.
+La pantalla identifica la empresa de trabajo y permite abrir el Buzón SOL
+en el navegador predeterminado, o consultar la página oficial de ayuda.
+Inicia sesión en SOL si corresponde, verifica el RUC de esa sesión antes de
+consultar y cierra la sesión web al terminar. Salir de Syscontable no cierra
+la sesión independiente del navegador.
+
+El enlace de acceso procede de la [orientación oficial sobre el Buzón Electrónico](https://orientacion.sunat.gob.pe/6619-08-buzon-electronico).
+La [página oficial del Buzón SOL](https://buzon.sunat.gob.pe/) proporciona una
+ruta alternativa. Los enlaces son HTTPS fijos: no contienen credenciales,
+tokens ni RUC del usuario. No se automatiza el inicio de sesión ni la lectura
+de notificaciones, no se almacenan mensajes o documentos y no se requieren
+migraciones de MySQL. Las consultas y descargas las realiza el usuario en SOL.
+
+El permiso «Control de mensajes - alertas» (`/v1/contribuyente/controlmsg`)
+no se considera por sí solo un contrato de API para listar el Buzón SOL.
+La consulta integrada de mensajes, estados, alertas y adjuntos queda
+pendiente de obtener documentación oficial sobre las operaciones y permisos
+aplicables, así como su validación real.
