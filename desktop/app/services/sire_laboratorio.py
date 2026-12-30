@@ -13,7 +13,7 @@ from sqlalchemy import DefaultClause, MetaData, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from backend.app.models import Empresa, Comprobante, SireOperacion, SireEvento
+from backend.app.models import Empresa, Comprobante, SireOperacion, SireEvento, AsientoContable, LineaAsiento
 from backend.app.schemas.comprobante import ComprobanteCreate
 from backend.app.services.comprobante_service import ComprobanteService, ConflictError
 from backend.app.services.sire_operacion_service import SireOperacionService
@@ -109,7 +109,7 @@ class SireLaboratorio:
             # Copias de tablas: solo adaptar los defaults MySQL incompatibles
             # con SQLite; no mutar los modelos de la aplicación ni sus migraciones.
             metadata = MetaData()
-            for model in (Empresa, Comprobante, SireOperacion, SireEvento):
+            for model in (Empresa, Comprobante, SireOperacion, SireEvento, AsientoContable, LineaAsiento):
                 table = model.__table__.to_metadata(metadata)
                 if "fecha_actualizacion" in table.c and model in (Empresa, Comprobante):
                     table.c.fecha_actualizacion.server_default = DefaultClause(text("CURRENT_TIMESTAMP"))
