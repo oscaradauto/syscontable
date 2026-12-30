@@ -8,4 +8,6 @@ from backend.app.models.sire_operacion import SireOperacion, SireEvento
 
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
 
-__all__ = ["Base", "Empresa", "EmpresaSunat", "EmpresaSunatCpe", "Comprobante", "SireOperacion", "SireEvento", "CuentaContable", "ClasificacionContable"]
+from backend.app.models.libro_diario import AsientoContable, LineaAsiento
+
+__all__ = ["Base", "Empresa", "EmpresaSunat", "EmpresaSunatCpe", "Comprobante", "SireOperacion", "SireEvento", "CuentaContable", "ClasificacionContable", "AsientoContable", "LineaAsiento"]

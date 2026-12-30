@@ -99,9 +99,11 @@ class ComprobanteService:
         cambios: dict,
     ) -> Comprobante:
         self._validar_empresa(empresa_id, exigir_activa=True)
-        comprobante = self.repository.get_by_id(empresa_id, comprobante_id)
+        comprobante = self.repository.get_by_id(empresa_id, comprobante_id, bloquear=True)
         if comprobante is None:
             raise LookupError("No se encontró el comprobante solicitado.")
+        if self.repository.tiene_asiento(empresa_id, comprobante_id):
+            raise ConflictError("El comprobante ya tiene un asiento registrado; no se puede modificar ni eliminar. Requiere ajuste contable.")
         if comprobante.estado not in self.ESTADOS_EDITABLES:
             raise ConflictError(
                 "Solo se pueden modificar comprobantes en estado REGISTRADO u OBSERVADO."
@@ -143,9 +145,11 @@ class ComprobanteService:
 
     def delete(self, empresa_id: int, comprobante_id: int) -> None:
         self._validar_empresa(empresa_id, exigir_activa=True)
-        comprobante = self.repository.get_by_id(empresa_id, comprobante_id)
+        comprobante = self.repository.get_by_id(empresa_id, comprobante_id, bloquear=True)
         if comprobante is None:
             raise LookupError("No se encontró el comprobante solicitado.")
+        if self.repository.tiene_asiento(empresa_id, comprobante_id):
+            raise ConflictError("El comprobante ya tiene un asiento registrado; no se puede modificar ni eliminar. Requiere ajuste contable.")
         if comprobante.estado not in self.ESTADOS_EDITABLES:
             raise ConflictError(
                 "No se puede eliminar un comprobante validado o conciliado."

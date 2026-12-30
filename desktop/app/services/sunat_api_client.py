@@ -98,6 +98,18 @@ class SunatApiClient:
     def comprobantes_contables(self, empresa_id, libro, periodo):
         return self._request("GET", f"/api/v1/empresas/{empresa_id}/comprobantes-contables/{libro}/{periodo}")
 
+    def consultar_libro_diario(self, empresa_id, periodo):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}",
+                             timeout=max(self.timeout, 90))
+
+    def preparar_diario(self, empresa_id, periodo, datos):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}/previsualizar",
+                             json=datos, timeout=max(self.timeout, 90))
+
+    def confirmar_diario(self, empresa_id, periodo, datos):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}/confirmar",
+                             json=datos, timeout=max(self.timeout, 90))
+
     def importar_consulta_sire(self, empresa_id, consulta, *, huella=None, seleccion=None):
         accion = "previsualizar" if huella is None else "confirmar"
         data = {"origen": consulta.origen, "ticket": consulta.ticket or "", "soles": "true"}

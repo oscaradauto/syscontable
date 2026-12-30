@@ -28,11 +28,30 @@ INICIAL = (
     ("703", "Ingresos por servicios", False), ("7032", "Servicios locales", False),
     ("70321", "Servicios a terceros (local)", True), ("70322", "Servicios a relacionadas (local)", True),
 )
+# Cuentas comerciales e IGV para el reconocimiento ordinario del Diario.
+DIARIO = (
+    ("12", "Cuentas comerciales por cobrar a terceros", False),
+    ("121", "Comprobantes por cobrar", False),
+    ("1212", "Comprobantes emitidos en cartera", True),
+    ("42", "Cuentas comerciales por pagar a terceros", False),
+    ("421", "Comprobantes por pagar", False),
+    ("4212", "Comprobantes emitidos", True),
+    ("40", "Tributos y aportes por pagar", False),
+    ("401", "Gobierno nacional", False),
+    ("4011", "Impuesto general a las ventas", False),
+    ("40111", "IGV cuenta propia", True),
+    ("40116", "IGV destinado a operaciones gravadas", True),
+)
 COLUMNAS = ("codigo", "nombre", "imputable", "activa")
 
 
 def cuentas_iniciales():
-    return [dict(codigo=c, nombre=n, imputable=i, activa=True) for c, n, i in INICIAL]
+    return [dict(codigo=c, nombre=n, imputable=i, activa=True) for c, n, i in (*INICIAL, *DIARIO)]
+
+
+def cuentas_diario_faltantes(actuales):
+    existentes = {c["codigo"] for c in actuales}
+    return [dict(codigo=c, nombre=n, imputable=i, activa=True) for c,n,i in DIARIO if c not in existentes]
 
 
 def leer_plan_csv(contenido):

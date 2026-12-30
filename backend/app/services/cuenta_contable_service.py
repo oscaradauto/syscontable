@@ -6,6 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.cuentas_contables import identidad_documento
+from backend.app.core.diario import huella_json
+from backend.app.models.libro_diario import AsientoContable
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
 from backend.app.models.empresa import Empresa
 from backend.app.models.comprobante import Comprobante
@@ -123,6 +125,15 @@ class CuentaContableService:
             if cuenta is None or not cuenta.activa or not cuenta.imputable:
                 raise ValueError("Selecciona una cuenta activa e imputable del plan de esta empresa.")
         actuales = {key: self.db.get(ClasificacionContable, (empresa_id, libro, periodo, *key)) for key in keys}
+        cambios = [key for key, row in actuales.items() if (row.cuenta_codigo if row else None) != datos.cuenta]
+        if cambios:
+            contabilizados = self.db.scalar(select(AsientoContable.id).where(
+                AsientoContable.empresa_id == empresa_id, AsientoContable.periodo == periodo,
+                AsientoContable.tipo_operacion == ("VENTA" if libro == "rvie" else "COMPRA"),
+                AsientoContable.identidad_clasificacion.in_([huella_json(key) for key in cambios]),
+            ).limit(1))
+            if contabilizados is not None:
+                raise CuentaConflictError("La selección contiene comprobantes con asiento registrado. No se modificó su clasificación.")
         if datos.cuenta is not None:
             cantidad = self.db.scalar(select(func.count()).select_from(ClasificacionContable).where(
                 ClasificacionContable.empresa_id == empresa_id, ClasificacionContable.libro == libro,
@@ -159,11 +170,16 @@ class CuentaContableService:
         rows = list(self.db.scalars(q))
         if len(rows) > MAX_DOCUMENTOS:
             raise ValueError("El período supera el límite de comprobantes de esta vista.")
+        asientos = dict(self.db.execute(select(AsientoContable.comprobante_id, AsientoContable.id).where(
+            AsientoContable.empresa_id == empresa_id, AsientoContable.periodo == periodo,
+            AsientoContable.tipo_operacion == ("VENTA" if libro == "rvie" else "COMPRA"),
+        )).all())
         return {"ruc": e.ruc, "libro": libro, "periodo": periodo, "documentos": [
             {"car": (r.fuente_sire or {}).get("car", ""), "fecha_emision": r.fecha_emision.isoformat(), "tipo": r.tipo_comprobante,
              "serie": r.serie, "numero": r.numero, "numero_final": "",
              "tipo_documento": r.tipo_documento_contraparte or "", "contraparte": r.numero_documento_contraparte,
              "razon_social": r.razon_social_contraparte, "moneda": r.codigo_moneda,
              "base": str(r.base_gravada), "igv": str(r.igv), "total": str(r.importe_total),
-             "cuenta_contable": "", "observaciones": (["Origen: SIRE · " + (r.fuente_sire or {}).get("origen", "")] if r.origen == "SIRE" else [])}
+             "cuenta_contable": "", "observaciones": (["Origen: SIRE · " + (r.fuente_sire or {}).get("origen", "")] if r.origen == "SIRE" else [])
+             + ([f"Asiento local #{asientos[r.id]} registrado"] if r.id in asientos else [])}
             for r in rows]}

@@ -42,6 +42,7 @@ class CuentasTests(unittest.TestCase):
             migration = import_module("backend.migrations.versions.b7c3e19a5420_plan_contable")
             with Operations.context(MigrationContext.configure(conn)):
                 migration.upgrade()
+                import_module("backend.migrations.versions.d2e5a71c9b40_libro_diario_local").upgrade()
             self.assertIn("cuentas_contables", inspect(conn).get_table_names())
             self.assertIn("clasificaciones_contables", inspect(conn).get_table_names())
         with Session(self.engine) as db:

@@ -16,6 +16,7 @@ from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.sire_periodos_view import SirePeriodosView
 from desktop.app.views.plan_contable_view import PlanContableView
+from desktop.app.views.libro_diario_view import LibroDiarioView
 from desktop.app.version import VERSION
 
 
@@ -112,7 +113,8 @@ class SunatWorkspaceView(QWidget):
             ("▤   Consulta de CPE", 2),
             ("▤   Comprobantes", 3),
             ("▤   Plan contable", 4),
-            ("↻   Actualizar sistema", 5),
+            ("▤   Libro Diario", 5),
+            ("↻   Actualizar sistema", 6),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -158,6 +160,9 @@ class SunatWorkspaceView(QWidget):
         self.pages.addWidget(self.comprobantes_view)
         self.plan_contable_view = PlanContableView(self.empresa_id, self.api)
         self.pages.addWidget(self.plan_contable_view)
+        self.libro_diario_view = LibroDiarioView(self.empresa_id, self.api)
+        self.libro_diario_view.busy_changed.connect(self._operation_busy_changed)
+        self.pages.addWidget(self.libro_diario_view)
         self.update_view = UpdateView()
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
@@ -244,7 +249,7 @@ class SunatWorkspaceView(QWidget):
         self.logout_button.setEnabled(not busy)
 
     def _logout(self):
-        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy:
+        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy or self.libro_diario_view.is_busy:
             return
         worker = self.update_view._worker
         if worker is not None and worker.isRunning():

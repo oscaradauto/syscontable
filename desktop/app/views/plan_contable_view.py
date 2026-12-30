@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
-from desktop.app.services.plan_contable import COLUMNAS, cuentas_iniciales, leer_plan_csv
+from desktop.app.services.plan_contable import COLUMNAS, cuentas_iniciales, leer_plan_csv, cuentas_diario_faltantes
 from desktop.app.services.sunat_api_client import SunatApiError
 
 
@@ -89,11 +89,13 @@ class PlanContableView(QWidget):
         self.editar.clicked.connect(self._editar)
         self.inicial = QPushButton("Cargar cuentas iniciales")
         self.inicial.clicked.connect(self._inicial)
+        self.diario = QPushButton("Completar cuentas del diario")
+        self.diario.clicked.connect(self._completar_diario)
         self.importar = QPushButton("Importar plan CSV")
         self.importar.clicked.connect(self._importar)
         plantilla = QPushButton("Plantilla CSV")
         plantilla.clicked.connect(self._plantilla)
-        for btn in (self.nueva, self.editar, self.inicial, self.importar, plantilla):
+        for btn in (self.nueva, self.editar, self.inicial, self.diario, self.importar, plantilla):
             actions.addWidget(btn)
         actions.addStretch()
         layout.addLayout(actions)
@@ -108,6 +110,7 @@ class PlanContableView(QWidget):
         self.editar.setEnabled(self.cargado and self.table.currentRow() >= 0 and bool(self.table.selectedItems()))
         self.importar.setEnabled(self.cargado)
         self.inicial.setVisible(self.cargado and not self.cuentas)
+        self.diario.setVisible(self.cargado and bool(self.cuentas) and bool(cuentas_diario_faltantes(self.cuentas)))
 
     def _render(self, *_):
         consulta = self.search.text().strip().casefold()
@@ -174,6 +177,14 @@ class PlanContableView(QWidget):
                 "Cargar una selección de cuentas de compras, servicios y ventas basada en PCGE 2019. "
                 "No es el catálogo completo; el contador puede ampliarlo. ¿Continuar?") == QMessageBox.StandardButton.Yes:
             self._guardar(cuentas_iniciales())
+
+    def _completar_diario(self):
+        cuentas = cuentas_diario_faltantes(self.cuentas)
+        if self.cargado and cuentas and QMessageBox.question(
+                self, "Completar cuentas",
+                f"Agregar {len(cuentas)} cuentas comerciales e IGV faltantes. No se reemplazará ninguna cuenta existente. ¿Continuar?"
+        ) == QMessageBox.StandardButton.Yes:
+            self._guardar(cuentas)
 
     def _plantilla(self):
         path, _ = QFileDialog.getSaveFileName(self, "Guardar plantilla", "plan_contable.csv", "CSV (*.csv)")

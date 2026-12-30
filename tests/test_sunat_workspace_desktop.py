@@ -209,7 +209,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self._login(view, 7)
         workspace = view.workspace
         names = ["Resumen", "SIRE · RVIE / RCE", "Consulta de CPE",
-                 "Comprobantes", "Plan contable", "Actualizar sistema"]
+                 "Comprobantes", "Plan contable", "Libro Diario", "Actualizar sistema"]
         self.assertEqual(len(workspace.nav_buttons), len(names))
         self.assertEqual(workspace.pages.count(), len(names))
         self.assertFalse(hasattr(workspace, "buzon_view"))
@@ -226,7 +226,8 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertIs(workspace.pages.widget(2), workspace.cpe_view)
         self.assertIs(workspace.pages.widget(3), workspace.comprobantes_view)
         self.assertIs(workspace.pages.widget(4), workspace.plan_contable_view)
-        self.assertIs(workspace.pages.widget(5), workspace.update_view)
+        self.assertIs(workspace.pages.widget(5), workspace.libro_diario_view)
+        self.assertIs(workspace.pages.widget(6), workspace.update_view)
         self.assertFalse(any("Guías de remisión" in button.text() for button in workspace.nav_buttons))
         self.assertTrue(all(not field.text() for field in (
             view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))

@@ -13,6 +13,7 @@ from backend.app.core.database import get_db
 from backend.app.core.identidad_comprobante import clave_comprobante, huella_clave
 from backend.app.main import app
 from backend.app.models.empresa import Empresa
+from backend.app.models.libro_diario import AsientoContable, LineaAsiento
 from backend.app.models.comprobante import Comprobante
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
 from tests.local_api_client import LocalTestClient
@@ -24,7 +25,7 @@ class ImportacionSireTests(unittest.TestCase):
         self.engine = create_engine("sqlite+pysqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
         self.addCleanup(self.engine.dispose)
         metadata = MetaData()
-        for model in (Empresa, Comprobante, CuentaContable, ClasificacionContable):
+        for model in (Empresa, Comprobante, CuentaContable, ClasificacionContable, AsientoContable, LineaAsiento):
             t = model.__table__.to_metadata(metadata)
             if "fecha_actualizacion" in t.c:
                 t.c.fecha_actualizacion.server_default = DefaultClause(text("CURRENT_TIMESTAMP"))

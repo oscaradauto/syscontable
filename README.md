@@ -709,3 +709,34 @@ no gravadas sin desglose equivalente y otros casos no representables quedan
 para revisión manual; los TXT originales siguen disponibles para exportación.
 No confirma obligaciones tributarias ni ejecuta aceptación, complementación,
 reemplazo o presentación en SUNAT.
+
+### Libro Diario local (fase 4)
+
+1. En **Plan contable**, si ya existe un catálogo, usar **Completar cuentas del
+   diario** para incorporar únicamente las cuentas comerciales e IGV faltantes
+   (selección orientativa PCGE 2019). Nunca sustituye las existentes.
+2. En **Comprobantes > Ver comprobantes registrados**, revisar el período y
+   asignar la cuenta principal a cada comprobante.
+3. Abrir **Libro Diario**, elegir el período y **Preparar asientos**. Seleccionar
+   compras o ventas, cuenta comercial de contrapartida y, para operaciones con
+   IGV, la cuenta de IGV que el contador determine. No se infiere que el impuesto
+   sea crédito fiscal; los registros no certifican esa condición.
+4. Previsualizar, abrir las líneas del Debe/Haber y seleccionar hasta 500 asientos
+   listos por lote. La fecha contable es la emisión cuando coincide con el
+   período; de lo contrario debe elegirse una fecha explícita del período, no
+   anterior a la emisión. Confirmar solo después de revisar el tratamiento.
+5. La confirmación revalida todos los documentos y cuentas de la selección y los
+   registra en una sola transacción, sin duplicados. El comprobante original
+   conserva sus datos y estado SIRE, pero no puede editarse, eliminarse ni
+   reclasificarse después de registrar su asiento.
+6. Consultar el diario del período y exportar Excel con todas las líneas, las
+   cuentas, Debe/Haber y referencia al comprobante.
+
+Alcance inicial: reconocimiento de facturas y boletas ordinarias en PEN,
+compras/servicios con cuenta principal 60/63 y ventas con cuenta 70.
+No genera pagos/cobros, destino, inventario/costo de ventas, ajustes, notas
+de crédito/débito, moneda extranjera, impuestos adicionales ni reversión de
+asientos. Estas operaciones requieren un flujo contable posterior. No es el
+formato oficial del Libro Diario electrónico ni envía datos a SUNAT.
+Los asientos confirmados son inmutables en esta fase: no confirmar datos
+dudosos. La migración crea dos tablas nuevas sin borrar comprobantes.
