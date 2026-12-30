@@ -148,7 +148,7 @@ class CpeView(QWidget):
         self.numero = QLineEdit()
         self.numero.setPlaceholderText("Hasta 8 dígitos")
         self.fecha = QLineEdit()
-        self.fecha.setInputMask("00/00/0000;_")
+        self.fecha.setInputMask("99/99/9999;_")
         self.fecha.setToolTip("Escribe día, mes y año (8 dígitos); las barras se completan automáticamente.")
         self.monto = QLineEdit()
         self.monto.setPlaceholderText("Ej. 118.00")
