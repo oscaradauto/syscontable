@@ -547,3 +547,33 @@ Referencia: [Manual oficial del servicio web de consulta integrada](https://cpe.
 secciones B, C y anexo. Las pruebas automatizadas usan respuestas simuladas;
 la habilitación de permisos y la consulta real deben verificarse en el equipo
 del usuario.
+
+### Archivo personal de credenciales SUNAT (opcional)
+
+En **Conexión SUNAT**, selecciona la empresa y pulsa **Cargar credenciales**.
+Elige tu archivo TXT/TSV local, codificado en UTF-8. El encabezado contiene
+cinco columnas separadas por tabulaciones: `RUC`, `USUARIO`, `CLAVE_SOL`,
+`CLIENT_ID` y `CLIENT_SECRET`. Se aceptan tabulaciones adicionales de
+alineación en el encabezado, como en el formato original. Se busca
+exclusivamente el RUC seleccionado y se verifica la coincidencia del
+Client ID guardado, cuando existe. Los otros registros no se cargan a la
+interfaz. No se autentica automáticamente.
+
+Si la empresa es nueva o las credenciales cambiaron, introduce los datos
+en el formulario y guarda la configuración de la empresa si corresponde.
+Marca **Actualizar archivo al conectar** y confirma el archivo local:
+solo una autenticación exitosa permite agregar o actualizar la fila
+del RUC seleccionado, conservando las otras filas. Una falla de escritura
+no impide iniciar la sesión SUNAT si la autenticación fue exitosa. Si las
+credenciales ya coinciden, no se reescribe el archivo.
+
+El archivo mantiene deliberadamente el formato de texto **sin cifrar**
+solicitado por el usuario. Guárdalo fuera del repositorio, en una carpeta
+privada de tu cuenta de Windows; no lo compartas ni lo sincronices con
+servicios de acceso compartido. La ruta se recuerda solo durante la sesión
+de la aplicación; el archivo no se copia, no se envía íntegro al backend,
+no aparece en logs ni se incluye en instaladores. Los secretos continúan
+ocultos en el formulario y se limpian al cambiar de empresa o autenticar.
+Usa nombres ignorados por Git (por ejemplo, `credenciales.txt`); esto no
+protege archivos previamente rastreados ni nombres arbitrarios. No se
+requieren migraciones ni cambios en la configuración de SIRE/CPE.
