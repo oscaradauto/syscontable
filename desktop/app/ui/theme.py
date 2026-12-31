@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QTemporaryDir, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 
 BG = "#111820"
 PANEL = "#19232f"
@@ -22,6 +22,23 @@ STATUS_COLORS = {
     "YA_REGISTRADO": "#9acbff",
     "REVISAR": "#ffd18b",
 }
+
+def sidebar_menu_icon():
+    """Icono de tres líneas independiente de las fuentes de Windows."""
+    pixmap = QPixmap(40, 40)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(2, 2)
+    pen = QPen(QColor("#ffffff"), 1.8)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    for y in (5, 10, 15):
+        painter.drawLine(QPointF(3, y), QPointF(17, y))
+    painter.end()
+    pixmap.setDevicePixelRatio(2.0)
+    return QIcon(pixmap)
+
 
 # Los indicadores se dibujan con Qt, sin fuentes de iconos, dependencias ni
 # archivos externos del instalador. El directorio temporal vive con QApplication.
@@ -117,7 +134,9 @@ def _stylesheet():
     QLabel#summary {{ background: {PANEL}; border: 1px solid #42566b;
         border-radius: 8px; padding: 9px; font-weight: 600; }}
     QFrame#sidebar {{ background: #151f2a; border-right: 1px solid #36495b; }}
-    QFrame#topbar {{ background: {PANEL}; border-bottom: 1px solid #36495b; }}
+    QFrame#topbar {{ background: {PRIMARY}; border-bottom: 1px solid #79baff; }}
+    QFrame#topbar QLabel#companyName {{ color: #ffffff; font-weight: 700; }}
+    QFrame#topbar QLabel#connected {{ color: #b9ffe0; font-weight: 700; }}
     QFrame#panel, QFrame#card {{ background: {PANEL}; border: 1px solid #42566b; border-radius: 10px; }}
     QGroupBox {{ background: {PANEL}; border: 1px solid #42566b; border-radius: 10px;
         margin-top: 14px; padding: 15px 12px 12px; font-weight: 600; }}
@@ -141,14 +160,25 @@ def _stylesheet():
     }}
     QPushButton#primary:focus:enabled, QPushButton#primaryButton:focus:enabled {{ border-color: #e1f3ff; }}
     QFrame#sidebar QPushButton {{ text-align: left; }}
-    QPushButton#navActive {{ background: #254b70; color: #ffffff; border-color: {ACCENT};
+    QPushButton#navActive {{ background: {PRIMARY}; color: #ffffff; border-color: #79baff;
         font-weight: 700; }}
-    QPushButton#navActive:hover:enabled {{ background: #315f87; border-color: #c7eaff; }}
+    QPushButton#navActive:hover:enabled {{ background: #216bb5; border-color: #c7eaff; }}
+    QPushButton#navActive:pressed:enabled {{ background: #114878; border-color: #c7eaff; }}
     QPushButton#navActive:focus:enabled {{ border-color: #e1f3ff; }}
-    QPushButton:disabled, QPushButton#primary:disabled, QPushButton#primaryButton:disabled,
-    QPushButton#navActive:disabled {{
+    QPushButton#sidebarToggle {{
+        background: {PRIMARY}; color: #ffffff; border: 1px solid #9acbff;
+        border-radius: 6px; padding: 0; min-height: 0;
+    }}
+    QPushButton#sidebarToggle:hover:enabled {{ background: #216bb5; border-color: #c7eaff; }}
+    QPushButton#sidebarToggle:pressed:enabled {{ background: #114878; border-color: #c7eaff; }}
+    QPushButton#sidebarToggle:focus:enabled {{ border: 2px solid #e1f3ff; }}
+    QPushButton:disabled, QPushButton#primary:disabled, QPushButton#primaryButton:disabled {{
         background: {DISABLED_BG}; color: {DISABLED_TEXT}; border: 2px solid #3d4855;
         font-weight: 400;
+    }}
+    /* Identificar la pantalla actual aun cuando la navegación esté bloqueada. */
+    QPushButton#navActive:disabled {{
+        background: {PRIMARY}; color: #c6d9e8; border: 2px solid #597e9f; font-weight: 700;
     }}
     QLineEdit, QComboBox, QAbstractSpinBox, QTextEdit, QPlainTextEdit {{
         background: {FIELD}; color: {TEXT}; border: 2px solid {BORDER};

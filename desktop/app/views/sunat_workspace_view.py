@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt
+from html import escape
+
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -6,6 +8,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QStackedWidget,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -20,6 +23,7 @@ from desktop.app.views.libro_diario_view import LibroDiarioView
 from desktop.app.views.informes_contables_view import InformesContablesView
 from desktop.app.views.cartera_view import CarteraView
 from desktop.app.version import VERSION
+from desktop.app.ui.theme import sidebar_menu_icon
 
 
 class SunatWorkspaceView(QWidget):
@@ -46,10 +50,10 @@ class SunatWorkspaceView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        sidebar = QFrame()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(218)
-        side = QVBoxLayout(sidebar)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(218)
+        side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(14, 22, 14, 16)
         side.setSpacing(9)
 
@@ -90,11 +94,31 @@ class SunatWorkspaceView(QWidget):
         topbar = QFrame()
         topbar.setObjectName("topbar")
         top = QHBoxLayout(topbar)
-        top.setContentsMargins(22, 12, 22, 12)
+        top.setContentsMargins(10, 7, 22, 7)
+        top.setSpacing(12)
+        # El botón vive fuera del panel lateral: nunca desaparece al ocultarlo.
+        self.sidebar_toggle = QPushButton()
+        self.sidebar_toggle.setObjectName("sidebarToggle")
+        self.sidebar_toggle.setIcon(sidebar_menu_icon())
+        self.sidebar_toggle.setIconSize(QSize(20, 20))
+        self.sidebar_toggle.setFixedSize(34, 32)
+        self.sidebar_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_toggle.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.sidebar_toggle.setCheckable(True)
+        self.sidebar_toggle.setChecked(True)
+        self.sidebar_toggle.setAccessibleDescription("Muestra u oculta el menú sin cambiar la pantalla actual.")
+        self.sidebar_toggle.toggled.connect(self._set_sidebar_visible)
+        top.addWidget(self.sidebar_toggle)
+        self.sidebar_toggle.setToolTip("Ocultar menú lateral")
+        self.sidebar_toggle.setAccessibleName("Ocultar menú lateral")
+
         company = QLabel(self.empresa_label)
-        company.setStyleSheet("font-weight: 700;")
-        top.addWidget(company)
-        top.addStretch()
+        company.setObjectName("companyName")
+        company.setTextFormat(Qt.TextFormat.PlainText)
+        company.setToolTip(f"<p>{escape(self.empresa_label)}</p>")
+        company.setMinimumWidth(0)
+        company.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(company, 1)
         connected = QLabel(f"●  SIRE AUTENTICADO  ·  v{VERSION}")
         connected.setObjectName("connected")
         top.addWidget(connected)
@@ -130,8 +154,15 @@ class SunatWorkspaceView(QWidget):
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
 
-        root.addWidget(sidebar)
+        root.addWidget(self.sidebar)
         root.addLayout(main, 1)
+
+    def _set_sidebar_visible(self, visible: bool):
+        """Cambiar solo la geometría, sin recargar o cambiar el módulo en uso."""
+        self.sidebar.setVisible(visible)
+        action = "Ocultar menú lateral" if visible else "Mostrar menú lateral"
+        self.sidebar_toggle.setToolTip(action)
+        self.sidebar_toggle.setAccessibleName(action)
 
     def _page_shell(self, title: str, subtitle: str):
         page = QWidget()

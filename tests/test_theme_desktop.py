@@ -7,11 +7,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QPushButton, QTableWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
-from desktop.app.ui.theme import apply_theme, PRIMARY, DISABLED_BG
+from desktop.app.ui.theme import apply_theme, PRIMARY, DISABLED_BG, sidebar_menu_icon
 
 
 def _has_color(pixmap, color, minimum=8):
@@ -123,3 +123,34 @@ class ThemeDesktopTests(unittest.TestCase):
         combo.setFocus()
         QTest.keyClick(combo, Qt.Key.Key_Down)
         self.assertEqual(combo.currentText(), "Compras")
+
+    def test_barra_superior_menu_seleccionado_y_accion_comparten_azul(self):
+        topbar = QFrame()
+        topbar.setObjectName("topbar")
+        layout = QVBoxLayout(topbar)
+        company = QLabel("Empresa de prueba")
+        company.setObjectName("companyName")
+        status = QLabel("● SIRE AUTENTICADO")
+        status.setObjectName("connected")
+        layout.addWidget(company)
+        layout.addWidget(status)
+        toggle = QPushButton()
+        toggle.setObjectName("sidebarToggle")
+        toggle.setIcon(sidebar_menu_icon())
+        self.assertFalse(toggle.icon().isNull())
+        layout.addWidget(toggle)
+        selected = QPushButton("Consulta de CPE")
+        selected.setObjectName("navActive")
+        other = QPushButton("Comprobantes")
+        primary = QPushButton("Consultar validez")
+        primary.setObjectName("primary")
+        self._show(topbar, selected, other, primary)
+        self.assertTrue(_has_color(topbar.grab(), PRIMARY))
+        self.assertTrue(_has_color(selected.grab(), PRIMARY))
+        self.assertTrue(_has_color(primary.grab(), PRIMARY))
+        self.assertTrue(_has_color(toggle.grab(), PRIMARY))
+        self.assertFalse(_has_color(other.grab(), PRIMARY))
+        selected.setEnabled(False)
+        self.app.processEvents()
+        self.assertTrue(_has_color(selected.grab(), PRIMARY))
+        self.assertFalse(selected.isEnabled())
