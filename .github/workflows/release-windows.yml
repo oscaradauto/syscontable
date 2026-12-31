@@ -4,27 +4,32 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - desktop/app/version.py
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: syscontable-windows-release
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/tests.yml
+
   build-and-release:
+    needs: verify
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Verify release commit belongs to main
-        shell: pwsh
-        run: |
-          git fetch origin main
-          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
-          if ($LASTEXITCODE -ne 0) {
-            throw "Release rejected: this tag does not point to a commit integrated into main."
-          }
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -32,31 +37,89 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Verify release version and main ancestry
+        shell: pwsh
+        run: |
+          git fetch origin main --tags
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch main and tags." }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release rejected: this commit is not integrated into main."
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+          } else {
+            if ($env:GITHUB_REF -ne "refs/heads/main") { throw "Only main may publish." }
+            $version = python -c "from desktop.app.version import VERSION; print(VERSION)"
+            if ($LASTEXITCODE -ne 0) { throw "Could not read version." }
+            $tag = "v$version"
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Invalid release tag." }
+          $existing = git tag --list $tag
+          if ($existing) {
+            $tagCommit = git rev-list -n 1 $tag
+            if ($tagCommit -ne $env:GITHUB_SHA) { throw "Release tag already exists at a different commit." }
+          }
+          "SYSCONTABLE_TAG=$tag" >> $env:GITHUB_ENV
+          "SYSCONTABLE_VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
+
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
       - name: Build installer
         shell: pwsh
-        env:
-          SYSCONTABLE_VERSION: ${{ github.ref_name }}
         run: |
           $env:PATH = "C:\Program Files (x86)\Inno Setup 6;$env:PATH"
           .\scripts\build-windows.ps1 -Version $env:SYSCONTABLE_VERSION
 
-      - name: Generate SHA-256
+      - name: Generate and verify SHA-256
         shell: pwsh
         run: |
-          $installer = Get-ChildItem "dist/installer/Syscontable-Setup-*.exe" | Select-Object -First 1
-          if (-not $installer) { throw "No se encontró el instalador." }
+          $installer = Get-Item "dist/installer/Syscontable-Setup-$env:SYSCONTABLE_VERSION.exe"
+          if ($installer.Length -gt 250MB -or $installer.Length -eq 0) {
+            throw "Installer size is incompatible with the updater."
+          }
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
-          "$hash  $($installer.Name)" | Set-Content -NoNewline "$($installer.FullName).sha256"
+          "$hash  $($installer.Name)" | Set-Content -NoNewline -Encoding ascii "$($installer.FullName).sha256"
 
-      - name: Publish official release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Syscontable ${{ github.ref_name }}
-          generate_release_notes: true
-          files: |
-            dist/installer/Syscontable-Setup-*.exe
-            dist/installer/Syscontable-Setup-*.exe.sha256
+      - name: Publish official release after successful build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:SYSCONTABLE_TAG
+          $installer = "dist/installer/Syscontable-Setup-$env:SYSCONTABLE_VERSION.exe"
+          git fetch origin main --tags
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch main and tags." }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Commit is no longer in main." }
+          if (git tag --list $tag) {
+            if ((git rev-list -n 1 $tag) -ne $env:GITHUB_SHA) { throw "Tag points to another commit." }
+          } else {
+            git tag $tag $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Could not create tag." }
+            git push origin "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "Could not publish tag." }
+          }
+
+          # Never replace the assets of an existing stable version.
+          $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if (-not ($existing | ConvertFrom-Json).isDraft) { throw "Release already published." }
+            gh release upload $tag $installer "$installer.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag $installer "$installer.sha256" --verify-tag --draft --title "Syscontable $tag" --generate-notes --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload release assets." }
+          # A draft is invisible to the installed updater until both assets exist.
+          $assets = gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify release assets." }
+          $names = @($assets.assets | ForEach-Object { $_.name })
+          if ($names -notcontains "Syscontable-Setup-$env:SYSCONTABLE_VERSION.exe" -or
+              $names -notcontains "Syscontable-Setup-$env:SYSCONTABLE_VERSION.exe.sha256") {
+            throw "Release assets are incomplete."
+          }
+          gh release edit $tag --draft=false --latest --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish stable release." }

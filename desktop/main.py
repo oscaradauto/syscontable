@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget, QVBoxLayout, QWidget
@@ -62,6 +63,32 @@ class SyscontableWindow(QWidget):
 
 
 def main():
+    if sys.argv[1:] == ["--package-check"]:
+        # Build-time verification only: no DB, SUNAT, or API startup.
+        import io
+        import openpyxl
+        import psutil
+        import requests
+        from packaging.version import Version
+
+        if not getattr(sys, "frozen", False):
+            return 1
+        app = QApplication(sys.argv[:1])
+        apply_theme(app)
+        widget = QWidget()
+        widget.close()
+        workbook = openpyxl.Workbook()
+        workbook.active["A1"] = "Syscontable"
+        stream = io.BytesIO()
+        workbook.save(stream)
+        stream.seek(0)
+        if openpyxl.load_workbook(stream).active["A1"].value != "Syscontable":
+            return 1
+        if not psutil.Process().pid or not requests.__version__ or not Version(VERSION):
+            return 1
+        backend = Path(sys._MEIPASS) / "backend" / "SyscontableBackend.exe"
+        return 0 if backend.is_file() else 1
+
     after_update = "--after-update" in sys.argv[1:]
     app = QApplication([arg for arg in sys.argv if arg != "--after-update"])
     apply_theme(app)
