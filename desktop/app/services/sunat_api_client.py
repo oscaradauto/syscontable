@@ -102,6 +102,10 @@ class SunatApiClient:
         return self._request("GET", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}",
                              timeout=max(self.timeout, 90))
 
+    def consultar_informes_contables(self, empresa_id, desde, hasta):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/informes-contables",
+                             params={"desde": desde, "hasta": hasta}, timeout=max(self.timeout, 90))
+
     def preparar_diario(self, empresa_id, periodo, datos):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}/previsualizar",
                              json=datos, timeout=max(self.timeout, 90))

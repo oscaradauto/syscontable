@@ -152,3 +152,47 @@ class DiarioApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url()+"/confirmar",json=data).status_code,422)
         self.assertEqual(self.client.post(self.url(3)+"/previsualizar",json=self.datos()).status_code,400)
         self.assertEqual(self.client.get(self.url()).json()["asientos"],[])
+
+    def test_informes_contables_empresa_rango_y_cobertura(self):
+        self.crear(1, periodo="202611", fecha=date(2026,11,10))
+        self.crear(2)
+        self.crear(3, venta=False)
+        self.crear(4, empresa=2)
+        self.crear(5, clasificar=False)
+        self.crear(6, periodo=None, clasificar=False)
+        # Registrar las cuatro operaciones mediante el flujo existente; ni el
+        # nuevo GET ni los tests se comunican con SUNAT.
+        for empresa, periodo, libro in ((1,"202611","rvie"), (1,PER,"rvie"),
+                                        (1,PER,"rce"), (2,PER,"rvie")):
+            url = self.url(empresa, periodo)
+            p = self.client.post(url+"/previsualizar", json=self.datos(libro)).json()
+            seleccion = [{"comprobante_id":f["comprobante_id"], "huella":f["huella"]}
+                         for f in p["filas"] if f["estado"] == "LISTO"]
+            r = self.client.post(url+"/confirmar", json=self.datos(libro)|dict(confirmado=True,seleccion=seleccion))
+            self.assertEqual(r.status_code, 200, r.text)
+        url = "/api/v1/empresas/1/informes-contables"
+        r = self.client.get(url, params={"desde":PER, "hasta":PER})
+        self.assertEqual(r.status_code, 200, r.text)
+        res = r.json()
+        self.assertEqual(res["asientos_rango"], 2)
+        self.assertEqual(res["asientos_anteriores"], 1)
+        self.assertEqual(res["pendientes_ventas"], 1)
+        self.assertEqual(res["sin_periodo"], 1)
+        self.assertEqual(res["totales"]["debe"], "236.00")
+        self.assertEqual(res["totales"]["anterior_deudor"], "118.00")
+        self.assertTrue(res["cuadrado"])
+        otro = self.client.get(url.replace("/1/", "/2/"), params={"desde":PER,"hasta":PER}).json()
+        self.assertEqual(otro["asientos_rango"], 1)
+        self.assertEqual(otro["asientos_anteriores"], 0)
+        self.assertEqual(otro["pendientes_ventas"], 0)
+        self.assertEqual(otro["sin_periodo"], 0)
+        self.assertEqual(otro["totales"]["debe"], "118.00")
+        self.assertEqual(self.client.get(url, params={"desde":"202511","hasta":PER}).status_code, 400)
+        self.assertEqual(self.client.get(url.replace("/1/","/99/"), params={"desde":PER,"hasta":PER}).status_code, 404)
+        self.assertEqual(self.client.get(url.replace("/1/","/3/"), params={"desde":PER,"hasta":PER}).status_code, 400)
+        with LocalTestClient(app, authorized=False) as client:
+            self.assertEqual(client.get(url, params={"desde":PER,"hasta":PER}).status_code, 401)
+        # Informe no crea ni modifica asientos.
+        self.assertEqual(len(self.client.get(self.url()).json()["asientos"]), 2)
+        with patch("backend.app.services.informes_contables_service.MAX_ASIENTOS", 1):
+            self.assertEqual(self.client.get(url, params={"desde":PER,"hasta":PER}).status_code, 400)

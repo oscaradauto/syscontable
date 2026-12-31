@@ -740,3 +740,36 @@ asientos. Estas operaciones requieren un flujo contable posterior. No es el
 formato oficial del Libro Diario electrónico ni envía datos a SUNAT.
 Los asientos confirmados son inmutables en esta fase: no confirmar datos
 dudosos. La migración crea dos tablas nuevas sin borrar comprobantes.
+
+### Integración contable general: informes locales (fase 5)
+
+Una vez registrados asientos en el Libro Diario, abrir **Informes contables**,
+seleccionar un rango de hasta doce meses (AAAAMM, inclusivo) y consultar:
+
+- **Balance de comprobación local**: movimientos deudores/acreedores, saldo
+  anterior derivado de todo el historial local disponible y saldo final por
+  cuenta. Doble clic sobre una cuenta abre su Mayor.
+- **Libro Mayor**: líneas por cuenta con comprobante, asiento y saldo acumulado
+  deudor/acreedor; selector de cuenta y paginación.
+- **Por cobrar / por pagar reconocidas**: detalle de los importes comerciales
+  contabilizados dentro del rango. No se infiere que estén pendientes ni
+  vencidos, pues todavía no se registran cobros o pagos.
+- **Movimientos por grupo**: cuentas de ventas, compras/servicios, IGV,
+  comerciales, efectivo e inventarios según los códigos registrados (PCGE).
+  Los grupos sin cuentas registradas no indican existencias ni dinero real.
+- **Exportar informes a Excel**: un archivo con resumen, balance, Mayor,
+  reconocimientos comerciales y grupos; conserva los códigos como texto y
+  neutraliza fórmulas en datos de terceros.
+
+Todos los informes son consultas locales en PEN, por empresa, de asientos
+confirmados. Se muestra la cobertura de comprobantes locales sin asiento y sin
+período explícito. Los saldos son exclusivamente los del historial registrado
+en Syscontable; no incluyen apertura externa ni ajustes no contabilizados.
+Un asiento inconsistente bloquea el informe. El límite de historial es 30.000
+asientos; si se supera, no se ofrecen totales parciales. No hay migraciones
+nuevas, modificaciones de asientos, consultas ni envíos a SUNAT.
+
+Quedan pendientes los flujos de cobros/pagos y conciliación bancaria, control
+físico de inventario/kárdex, asientos de apertura, destino y ajustes/cierre,
+así como estados financieros completos. No se generan módulos ni botones de
+envío o informes oficiales no disponibles.
