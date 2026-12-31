@@ -94,13 +94,12 @@ class PackagedHealthTests(unittest.TestCase):
             del app.state.packaged_version
 
     def test_desktop_refuses_old_backend(self):
-        from desktop import main
-        with patch.object(main.sys, "frozen", True, create=True), \
-             patch.object(main.sys, "_MEIPASS", "/tmp", create=True), \
-             patch.object(main.Path, "is_file", return_value=True), \
-             patch.object(main.requests, "get") as get, \
-             patch.object(main.subprocess, "Popen") as popen:
-            get.return_value.json.return_value = {"status": "ok"}
-            with self.assertRaisesRegex(RuntimeError, "API anterior"):
-                main._start_packaged_backend()
+        from desktop.app.services import backend_lifecycle
+        with patch.object(backend_lifecycle.sys, "frozen", True, create=True), \
+             patch.object(backend_lifecycle.sys, "_MEIPASS", "/tmp", create=True), \
+             patch.object(backend_lifecycle.Path, "is_file", return_value=True), \
+             patch.object(backend_lifecycle, "_health", return_value={"status": "ok"}), \
+             patch.object(backend_lifecycle.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(RuntimeError, "puerto 8000"):
+                backend_lifecycle.start_packaged_backend()
             popen.assert_not_called()

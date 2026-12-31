@@ -27,3 +27,26 @@ jobs:
         run: python -m compileall -q backend desktop tests
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+  installer-script:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile installer script with test payloads (no release)
+        shell: pwsh
+        run: |
+          $compiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Could not install Inno Setup." }
+          }
+          New-Item -ItemType Directory -Force dist/desktop, dist/backend | Out-Null
+          # Validate the actual Inno script without building or publishing a release.
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" dist/desktop/Syscontable.exe
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" dist/backend/SyscontableBackend.exe
+          $env:SYSCONTABLE_VERSION = "0.0.0"
+          & $compiler installer/Syscontable.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer script compilation failed." }
+          if (-not (Test-Path dist/installer/Syscontable-Setup-0.0.0.exe)) {
+            throw "Installer not created."
+          }

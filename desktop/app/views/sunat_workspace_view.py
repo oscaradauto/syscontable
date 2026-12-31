@@ -151,6 +151,7 @@ class SunatWorkspaceView(QWidget):
             vista.busy_changed.connect(self._operation_busy_changed)
             self.pages.addWidget(vista)
         self.update_view = UpdateView()
+        self.update_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
 
@@ -249,8 +250,7 @@ class SunatWorkspaceView(QWidget):
     def _logout(self):
         if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy or self.libro_diario_view.is_busy or self.informes_view.is_busy or self.cobrar_view.is_busy or self.pagar_view.is_busy:
             return
-        worker = self.update_view._worker
-        if worker is not None and worker.isRunning():
+        if self.update_view.is_busy:
             QMessageBox.information(
                 self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
             )

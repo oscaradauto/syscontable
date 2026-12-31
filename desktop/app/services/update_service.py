@@ -132,9 +132,14 @@ def check_for_update() -> dict:
     }
 
 
-def download_verified_installer(update: dict) -> Path:
+def download_verified_installer(update: dict, progress=None) -> Path:
     """Descarga en streaming y verifica SHA-256 antes de permitir la instalación."""
+    def report(stage, downloaded=0, total=0):
+        if progress is not None:
+            progress(stage, downloaded, total)
+
     try:
+        report("checksum")
         checksum_response = _download_response(update["checksum"])
         try:
             checksum_text = checksum_response.text.strip()
@@ -158,6 +163,17 @@ def download_verified_installer(update: dict) -> Path:
 
         installer_response = _download_response(update["installer"], stream=True)
         try:
+            try:
+                total = int(installer_response.headers.get("Content-Length", "0"))
+            except (ValueError, TypeError):
+                total = 0
+            # Content-Length is dependable only for an uncompressed response.
+            if installer_response.headers.get("Content-Encoding", "identity") != "identity":
+                total = 0
+            if total > MAX_INSTALLER_SIZE:
+                raise UpdateError("El instalador supera el tamaño máximo permitido.")
+            total = max(0, total)
+            report("download", 0, total)
             with temporary.open("wb") as output:
                 for chunk in installer_response.iter_content(chunk_size=1024 * 256):
                     if not chunk:
@@ -167,18 +183,24 @@ def download_verified_installer(update: dict) -> Path:
                         raise UpdateError("El instalador supera el tamaño máximo permitido.")
                     digest.update(chunk)
                     output.write(chunk)
+                    # Never exceed 100% even if the server sent an incorrect length.
+                    if total and downloaded > total:
+                        total = 0
+                    report("download", downloaded, total)
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
         finally:
             installer_response.close()
 
+        report("verify", downloaded, downloaded)
         if digest.hexdigest().lower() != expected_hash:
             temporary.unlink(missing_ok=True)
             raise UpdateError(
                 "La verificación de integridad falló. El instalador descargado fue descartado."
             )
         os.replace(temporary, destination)
+        report("ready", downloaded, downloaded)
         return destination
     except requests.RequestException as error:
         raise UpdateError(f"No se pudo descargar la actualización: {error}") from error
@@ -195,11 +217,14 @@ def launch_installer(installer: Path) -> None:
         subprocess.Popen(
             [
                 str(installer),
-                "/VERYSILENT",
-                "/SUPPRESSMSGBOXES",
+                "/SILENT",  # Inno Setup shows its actual installation progress.
+                "/SP-",
+                "/NORESTART",
                 "/CLOSEAPPLICATIONS",
+                "/NORESTARTAPPLICATIONS",
             ],
             close_fds=True,
+            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
         )
     except OSError as error:
         raise UpdateError(f"No se pudo iniciar el instalador: {error}") from error

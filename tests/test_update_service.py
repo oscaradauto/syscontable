@@ -14,7 +14,7 @@ class UpdateServiceTests(unittest.TestCase):
             status_code=200,
             text=text,
             url=url,
-            headers={},
+            headers={"Content-Length": str(len(content))} if content else {},
         )
         response.raise_for_status = Mock()
         response.close = Mock()
@@ -78,6 +78,7 @@ class UpdateServiceTests(unittest.TestCase):
             self._download_response(installer_url, content=content),
         ]
 
+        progress = Mock()
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch(
                 "desktop.app.services.update_service.tempfile.gettempdir",
@@ -88,12 +89,16 @@ class UpdateServiceTests(unittest.TestCase):
                         "installer": installer_url,
                         "checksum": checksum_url,
                         "installer_name": "setup.exe",
-                    }
+                    }, progress
                 )
 
             self.assertTrue(path.is_file())
             self.assertEqual(path.read_bytes(), content)
             self.assertEqual(path.name, "setup.exe")
+            progress.assert_any_call("download", 0, len(content))
+            progress.assert_any_call("download", len(content), len(content))
+            progress.assert_any_call("verify", len(content), len(content))
+            progress.assert_called_with("ready", len(content), len(content))
 
     @patch("desktop.app.services.update_service.requests.get")
     def test_checksum_mismatch_stops_installation(self, get):
@@ -127,6 +132,22 @@ class UpdateServiceTests(unittest.TestCase):
                 self.assertFalse(
                     (updates_dir / "setup.exe.part").exists()
                 )
+
+    @patch("desktop.app.services.update_service.subprocess.Popen")
+    @patch("desktop.app.services.update_service.sys.platform", "win32")
+    def test_launch_shows_progress_and_prevents_automatic_restarts(self, popen):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            installer = Path(temp_dir) / "setup.exe"
+            installer.touch()
+            update_service.launch_installer(installer)
+            args = popen.call_args.args[0]
+            self.assertEqual(args[0], str(installer))
+            self.assertIn("/SILENT", args)
+            self.assertNotIn("/VERYSILENT", args)
+            self.assertNotIn("/SUPPRESSMSGBOXES", args)
+            self.assertIn("/NORESTART", args)
+            self.assertIn("/NORESTARTAPPLICATIONS", args)
+            self.assertEqual(popen.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
 
 
 if __name__ == "__main__":

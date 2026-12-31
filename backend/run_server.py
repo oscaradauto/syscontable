@@ -1,5 +1,6 @@
 """Punto de entrada para empaquetar la API local de Syscontable."""
 import sys
+import threading
 
 import uvicorn
 
@@ -34,7 +35,26 @@ def main():
     if settings.API_HOST not in LOOPBACK_HOSTS:
         print("API_HOST debe ser una dirección local (127.0.0.1, localhost o ::1).", file=sys.stderr)
         return 1
-    uvicorn.run(app, host=settings.API_HOST, port=settings.API_PORT, log_level="info", proxy_headers=False)
+    if getattr(sys, "frozen", False) and sys.argv[1:] == ["--managed-desktop"]:
+        # The desktop owns a private stdin pipe. EOF means the desktop exited
+        # (also on crash). Start watching only AFTER schema migration.
+        server = uvicorn.Server(uvicorn.Config(
+            app, host=settings.API_HOST, port=settings.API_PORT,
+            log_level="info", proxy_headers=False,
+        ))
+
+        def wait_for_desktop():
+            try:
+                if sys.stdin is not None:
+                    sys.stdin.read(1)
+            except (OSError, ValueError):
+                pass
+            server.should_exit = True
+
+        threading.Thread(target=wait_for_desktop, daemon=True).start()
+        server.run()
+    else:
+        uvicorn.run(app, host=settings.API_HOST, port=settings.API_PORT, log_level="info", proxy_headers=False)
     return 0
 
 

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QProgressBar,
     QVBoxLayout,
     QWidget,
 )
@@ -19,32 +20,36 @@ from desktop.app.version import VERSION
 
 
 class _UpdateWorker(QThread):
-    completed = Signal(object, object)
+    progress = Signal(str, int, int)
 
     def __init__(self, operation, update=None, parent=None):
         super().__init__(parent)
         self.operation = operation
         self.update = update
+        self.result = None
+        self.error = None
 
     def run(self):
         try:
-            result = (
+            self.result = (
                 check_for_update()
                 if self.operation == "check"
-                else download_verified_installer(self.update)
+                else download_verified_installer(self.update, self.progress.emit)
             )
-            self.completed.emit(result, None)
         except Exception as error:
-            self.completed.emit(None, str(error))
+            self.error = str(error)
 
 
 class UpdateView(QWidget):
     """Pantalla para buscar e instalar versiones estables de GitHub Releases."""
 
+    busy_changed = Signal(bool)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._latest_update = None
         self._worker = None
+        self.is_busy = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 26, 28, 24)
@@ -79,6 +84,12 @@ class UpdateView(QWidget):
         self.status.setWordWrap(True)
         panel_layout.addWidget(self.status)
 
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setMinimumHeight(24)
+        self.progress_bar.setAccessibleName("Progreso de actualización")
+        self.progress_bar.hide()
+        panel_layout.addWidget(self.progress_bar)
+
         self.check_button = QPushButton("Buscar actualizaciones")
         self.check_button.setObjectName("primary")
         self.check_button.clicked.connect(self._check)
@@ -94,21 +105,27 @@ class UpdateView(QWidget):
         layout.addStretch()
 
     def _set_busy(self, busy, message):
+        self.is_busy = busy
+        self.busy_changed.emit(busy)
         self.check_button.setEnabled(not busy)
         self.install_button.setEnabled(
             not busy and self._latest_update is not None
         )
         self.status.setText(message)
+        if not busy:
+            self.progress_bar.hide()
 
     def _check(self):
+        if self.is_busy:
+            return
         self._latest_update = None
         self._set_busy(True, "Consultando las versiones oficiales publicadas...")
         self._worker = _UpdateWorker("check", parent=self)
-        self._worker.completed.connect(self._on_check_completed)
+        self._worker.finished.connect(self._worker_finished)
         self._worker.start()
 
     def _on_check_completed(self, result, error):
-        self.check_button.setEnabled(True)
+        self._set_busy(False, error or result["message"])
         if error:
             self._latest_update = None
             self.install_button.setEnabled(False)
@@ -123,14 +140,14 @@ class UpdateView(QWidget):
         self.install_button.setEnabled(self._latest_update is not None)
 
     def _install(self):
-        if not self._latest_update:
+        if self.is_busy or not self._latest_update:
             return
         version = self._latest_update["latest_version"]
         answer = QMessageBox.question(
             self,
             "Instalar actualización",
             f"Se descargará Syscontable {version}. La aplicación se cerrará "
-            "para instalar la actualización. ¿Deseas continuar?",
+            "para instalar la actualización y volverá a abrirse en Conexión SUNAT. ¿Deseas continuar?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -138,9 +155,44 @@ class UpdateView(QWidget):
             return
 
         self._set_busy(True, "Descargando instalador y verificando su integridad...")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
         self._worker = _UpdateWorker("download", self._latest_update, self)
-        self._worker.completed.connect(self._on_download_completed)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished.connect(self._worker_finished)
         self._worker.start()
+
+    def _worker_finished(self):
+        worker = self._worker
+        self._worker = None
+        if worker is None:
+            return
+        operation, result, error = worker.operation, worker.result, worker.error
+        worker.deleteLater()
+        if operation == "check":
+            self._on_check_completed(result, error)
+        else:
+            self._on_download_completed(result, error)
+
+    def _on_progress(self, stage, downloaded, total):
+        if not self.is_busy:
+            return
+        if stage == "download":
+            if total > 0:
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(min(100, downloaded * 100 // total))
+                self.status.setText(f"Descargando actualización: {downloaded / 1048576:.1f} de {total / 1048576:.1f} MB")
+            else:
+                self.progress_bar.setRange(0, 0)
+                self.status.setText(f"Descargando actualización: {downloaded / 1048576:.1f} MB")
+        elif stage == "ready":
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(100)
+            self.status.setText("Descarga verificada. Preparando la instalación...")
+        else:
+            self.progress_bar.setRange(0, 0)
+            self.status.setText("Verificando la integridad del instalador (SHA-256)..." if stage == "verify"
+                                else "Obteniendo la suma de verificación SHA-256...")
 
     def _on_download_completed(self, installer, error):
         if error:
@@ -149,6 +201,7 @@ class UpdateView(QWidget):
             return
         try:
             launch_installer(installer)
+            self.is_busy = False  # Allow the window to close after verified download.
             QApplication.quit()
         except UpdateError as launch_error:
             self._set_busy(False, str(launch_error))
