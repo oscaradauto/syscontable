@@ -20,17 +20,6 @@ from desktop.app.views.libro_diario_view import LibroDiarioView
 from desktop.app.version import VERSION
 
 
-APP_BG = "#0f1216"
-SIDEBAR_BG = "#12171d"
-CARD_BG = "#171e26"
-CARD_SOFT = "#1c2530"
-BORDER = "#2b3744"
-TEXT = "#edf2f7"
-MUTED = "#94a3b3"
-BLUE = "#4da6ff"
-GREEN = "#38c995"
-
-
 class SunatWorkspaceView(QWidget):
     """Espacio de trabajo SUNAT posterior a una autenticación SIRE exitosa."""
 
@@ -47,47 +36,8 @@ class SunatWorkspaceView(QWidget):
         self.empresa_id = empresa_id
         self.empresa_label = empresa_label
         self.on_logout = on_logout
-        self._apply_theme()
         self._build_ui()
         self._show_page(0)
-
-    def _apply_theme(self):
-        self.setStyleSheet(f"""
-            QWidget {{
-                background: {APP_BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 10pt;
-            }}
-            QFrame#sidebar {{ background: {SIDEBAR_BG}; border-right: 1px solid {BORDER}; }}
-            QFrame#topbar {{ background: {CARD_BG}; border-bottom: 1px solid {BORDER}; }}
-            QFrame#panel {{ background: {CARD_BG}; border: 1px solid {BORDER}; border-radius: 12px; }}
-            QLabel#brand {{ font-size: 18px; font-weight: 800; color: {TEXT}; }}
-            QLabel#pageTitle {{ font-size: 22px; font-weight: 750; color: {TEXT}; }}
-            QLabel#subtitle, QLabel#muted {{ color: {MUTED}; }}
-            QLabel#connected {{ color: {GREEN}; font-weight: 700; }}
-            QPushButton {{
-                background: {CARD_SOFT}; color: {TEXT}; border: 1px solid {BORDER};
-                border-radius: 8px; padding: 10px 12px; text-align: left;
-            }}
-            QPushButton:hover {{ background: #263544; border-color: #40566b; }}
-            QPushButton#navActive {{ background: #20364a; border: 1px solid {BLUE}; color: white; }}
-            QPushButton#primary {{ background: {BLUE}; border: none; color: white; font-weight: 750; }}
-            QPushButton#primary:hover {{ background: #69b4ff; }}
-            QLineEdit, QComboBox {{
-                background: {CARD_SOFT}; border: 1px solid {BORDER}; border-radius: 8px;
-                padding: 9px 10px; min-height: 20px;
-            }}
-            QLineEdit:focus, QComboBox:focus {{ border: 1px solid {BLUE}; }}
-            QTableWidget {{
-                background: {CARD_SOFT}; alternate-background-color: #202a35;
-                gridline-color: {BORDER}; border: 1px solid {BORDER}; border-radius: 8px;
-            }}
-            QHeaderView::section {{
-                background: {CARD_BG}; color: {MUTED}; padding: 8px;
-                border: none; border-bottom: 1px solid {BORDER}; font-weight: 700;
-            }}
-        """)
 
     def _build_ui(self):
         root = QHBoxLayout(self)

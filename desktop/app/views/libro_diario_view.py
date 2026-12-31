@@ -6,12 +6,14 @@ from decimal import Decimal
 import re
 
 from PySide6.QtCore import QDate, QThreadPool, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QTextCharFormat
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from desktop.app.ui.theme import STATUS_COLORS
 from desktop.app.services.libro_diario_export import filas_diario, guardar_diario_excel
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.comprobante_import_view import _ApiTask
@@ -102,6 +104,12 @@ class DiarioPrepararDialog(QDialog):
         self.fecha = QDateEdit()
         self.fecha.setDisplayFormat("dd/MM/yyyy")
         self.fecha.setCalendarPopup(True)
+        # Mantener legibles los fines de semana del calendario en el tema oscuro.
+        fin_de_semana = QTextCharFormat()
+        fin_de_semana.setForeground(QColor("#ffab9e"))
+        calendario = self.fecha.calendarWidget()
+        for dia in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
+            calendario.setWeekdayTextFormat(dia, fin_de_semana)
         y, m = int(periodo[:4]), int(periodo[4:])
         self.fecha.setDateRange(QDate(y, m, 1), QDate(y, m, calendar.monthrange(y, m)[1]))
         self.fecha.setDate(QDate(y, m, calendar.monthrange(y, m)[1]))
@@ -226,7 +234,13 @@ class DiarioPrepararDialog(QDialog):
             for j, v in enumerate((f"{f['tipo']} / {f['serie']}-{f['numero']}", f["contraparte"],
                                     f["fecha_emision"], f"{f['total']} {f['moneda']}", f["cuenta_principal"],
                                     f["estado"], f["detalle"]), 1):
-                self.table.setItem(i, j, _item(v))
+                item = _item(v)
+                if j == 6 and v in STATUS_COLORS:
+                    item.setForeground(QColor(STATUS_COLORS[v]))
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(i, j, item)
         self.table.blockSignals(False)
         self._sync()
 

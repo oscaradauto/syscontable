@@ -179,12 +179,6 @@ class SirePeriodosView(QWidget):
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setAlternatingRowColors(True)
-        table.setStyleSheet("""
-            QTableWidget { alternate-background-color: #202a35; background-color: #1c2530;
-                selection-background-color: #254056; selection-color: #edf2f7; }
-            QTableWidget::item { padding: 3px 8px; }
-            QHeaderView::section { padding: 7px 9px; }
-        """)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(29)
         return table

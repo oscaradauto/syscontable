@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget, QVBoxLayout
 from desktop.app.views.empresas_view import EmpresasView
 from desktop.app.views.sunat_config_view import SunatConfigView
 from desktop.app.version import VERSION
+from desktop.app.ui.theme import apply_theme
 
 
 class SyscontableWindow(QWidget):
@@ -28,26 +29,6 @@ class SyscontableWindow(QWidget):
         else:
             self.resize(900, 740)
 
-        self.setStyleSheet(
-            """
-            QTabWidget::pane {
-                border: 1px solid #2a323c;
-                background: #0f1216;
-            }
-            QTabBar::tab {
-                background: #151a20;
-                color: #8f9baa;
-                padding: 11px 20px;
-                border: 1px solid #2a323c;
-                border-bottom: none;
-            }
-            QTabBar::tab:selected {
-                color: #f0f2f5;
-                background: #202a35;
-                border-bottom: 2px solid #4da6ff;
-            }
-            """
-        )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         tabs = QTabWidget()
@@ -144,6 +125,7 @@ def _stop_packaged_backend(process):
 
 def main():
     app = QApplication(sys.argv)
+    apply_theme(app)
     try:
         backend_process = _start_packaged_backend()
     except RuntimeError as error:

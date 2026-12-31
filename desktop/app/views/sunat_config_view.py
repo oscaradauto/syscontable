@@ -31,15 +31,7 @@ from desktop.app.services.sunat_api_client import (
 )
 
 
-# Identidad visual inspirada en translate/ui.py.
-APP_BG = "#0f1216"
-CARD_BG = "#151a20"
-CARD_BG_SOFT = "#181e25"
-BORDER = "#2a323c"
-TEXT = "#f0f2f5"
-MUTED = "#8f9baa"
-MUTED_DARK = "#687584"
-BLUE = "#4da6ff"
+from desktop.app.ui.theme import ACCENT
 
 
 class SunatConfigView(QWidget):
@@ -68,113 +60,9 @@ class SunatConfigView(QWidget):
         else:
             self.resize(820, 700)
             self.setMinimumSize(560, 420)
-        self._apply_theme()
         self._build_ui()
 
         self._load_companies()
-
-    def _apply_theme(self):
-        self.setStyleSheet(
-            f"""
-            QWidget {{
-                background-color: {APP_BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 10pt;
-            }}
-            QFrame#card, QGroupBox {{
-                background-color: {CARD_BG};
-                border: 1px solid {BORDER};
-                border-radius: 12px;
-            }}
-            QGroupBox {{
-                margin-top: 12px;
-                padding: 16px 12px 12px 12px;
-                font-weight: 700;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 14px;
-                padding: 0 6px;
-                color: {TEXT};
-            }}
-            QLabel#pageTitle {{
-                font-size: 20px;
-                font-weight: 750;
-                color: {TEXT};
-                background: transparent;
-            }}
-            QLabel#subtitle, QLabel#muted {{
-                color: {MUTED};
-                background: transparent;
-            }}
-            QLabel#statusTitle {{
-                font-size: 13px;
-                font-weight: 700;
-                background: transparent;
-            }}
-            QLineEdit, QComboBox {{
-                background-color: {CARD_BG_SOFT};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 9px 10px;
-                min-height: 20px;
-                selection-background-color: {BLUE};
-            }}
-            QLineEdit:focus, QComboBox:focus {{
-                border: 1px solid {BLUE};
-            }}
-            QComboBox::drop-down {{
-                border: none;
-                width: 26px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {CARD_BG};
-                color: {TEXT};
-                selection-background-color: #263d54;
-                border: 1px solid {BORDER};
-            }}
-            QPushButton {{
-                background-color: rgba(255,255,255,15);
-                color: {TEXT};
-                border-radius: 16px;
-                padding: 9px 16px;
-                border: 1px solid rgba(255,255,255,25);
-                font-weight: 650;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(255,255,255,25);
-            }}
-            QPushButton:disabled {{
-                color: {MUTED_DARK};
-                background-color: #1b2026;
-                border-color: {BORDER};
-            }}
-            QPushButton#primaryButton {{
-                background-color: {BLUE};
-                color: white;
-                border: none;
-                font-weight: 750;
-            }}
-            QPushButton#primaryButton:hover {{
-                background-color: #69b4ff;
-            }}
-            QPushButton#primaryButton:disabled {{
-                background-color: #26313c;
-                color: #6f7b88;
-            }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 7px;
-                margin: 4px 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: rgba(255,255,255,45);
-                border-radius: 3px;
-                min-height: 25px;
-            }}
-            """
-        )
 
     def _build_ui(self):
         outer_layout = QVBoxLayout(self)
@@ -213,7 +101,7 @@ class SunatConfigView(QWidget):
         header.addStretch()
         self.header_badge = QLabel("●  SERVICIOS SUNAT")
         self.header_badge.setStyleSheet(
-            f"color: {BLUE}; font-size: 9pt; font-weight: 750;"
+            f"color: {ACCENT}; font-size: 9pt; font-weight: 750;"
         )
         header.addWidget(self.header_badge, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(header)

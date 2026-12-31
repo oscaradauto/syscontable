@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from desktop.app.services.sire_laboratorio import EMPRESA_ID, PERIODO, RUC, SireLaboratorio
 from desktop.app.views.sire_propuesta_view import SirePropuestaDialog
+from desktop.app.ui.theme import apply_theme
 
 
 class LaboratorioWindow(QDialog):
@@ -15,18 +16,6 @@ class LaboratorioWindow(QDialog):
         super().__init__()
         self.setWindowTitle("Syscontable · Laboratorio SIRE (sin conexión)")
         self.resize(660, 390)
-        self.setStyleSheet("""
-            QDialog, QWidget { background: #10171e; color: #edf2f7; }
-            QLabel { font-size: 11pt; }
-            QPushButton, QComboBox, QSpinBox { background: #233343; border: 1px solid #455b70;
-                border-radius: 6px; padding: 7px 10px; }
-            QPushButton:disabled { color: #788898; background: #18222d; }
-            QPushButton:hover:enabled { background: #34516b; }
-            QTableWidget, QPlainTextEdit, QLineEdit { background: #17232f; color: #edf2f7;
-                alternate-background-color: #202d3b;
-                selection-background-color: #2475b9; gridline-color: #34495d; }
-            QHeaderView::section { background: #243444; color: #edf2f7; padding: 6px; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(13)
@@ -54,7 +43,7 @@ class LaboratorioWindow(QDialog):
         layout.addWidget(self.escenario)
         row = QHBoxLayout()
         abrir = QPushButton("Abrir revisión simulada")
-        abrir.setStyleSheet("background: #2367a2; font-weight: bold;")
+        abrir.setObjectName("primary")
         abrir.clicked.connect(self._abrir)
         row.addWidget(abrir, 1)
         salir = QPushButton("Salir")
@@ -79,6 +68,7 @@ class LaboratorioWindow(QDialog):
 
 def main():
     app = QApplication(sys.argv)
+    apply_theme(app)
     app.setApplicationName("SyscontableLaboratorioSIRE")
     dialog = LaboratorioWindow()
     dialog.exec()

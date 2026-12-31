@@ -1,9 +1,11 @@
 """Previsualizar y guardar en MySQL; sin operaciones tributarias remotas."""
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QLabel,
                                QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.ui.theme import STATUS_COLORS
 
 PAGE = 150
 
@@ -50,6 +52,7 @@ class SireImportDialog(QDialog):
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
         self.preview = QPushButton("Previsualizar importación")
+        self.preview.setObjectName("primary")
         self.preview.clicked.connect(self._preview)
         layout.addWidget(self.preview)
         self.table = QTableWidget(0, 8)
@@ -107,6 +110,11 @@ class SireImportDialog(QDialog):
             for j,v in enumerate(vals, 1):
                 it = QTableWidgetItem(str(v))
                 it.setToolTip(str(v))
+                if j == 5 and v in STATUS_COLORS:
+                    it.setForeground(QColor(STATUS_COLORS[v]))
+                    font = it.font()
+                    font.setBold(True)
+                    it.setFont(font)
                 self.table.setItem(i,j,it)
         self.table.blockSignals(False)
         self._controls()

@@ -95,20 +95,6 @@ class ComprobanteImportView(QWidget):
         self._sync_controls()
 
     def _build_ui(self):
-        self.setStyleSheet("""
-            QWidget { background: #0f1216; color: #edf2f7; font-family: "Segoe UI"; font-size: 10pt; }
-            QLabel#title { font-size: 20px; font-weight: 750; }
-            QLabel#muted { color: #94a3b3; }
-            QLabel#summary { color: #edf2f7; font-weight: 650; padding: 9px; background: #171e26; border: 1px solid #2b3744; border-radius: 8px; }
-            QLineEdit, QComboBox { background: #1c2530; border: 1px solid #2b3744; border-radius: 8px; padding: 7px 9px; }
-            QComboBox QAbstractItemView { background: #171e26; selection-background-color: #263d54; }
-            QPushButton { background: #1c2530; border: 1px solid #2b3744; border-radius: 8px; padding: 8px 12px; }
-            QPushButton:hover { background: #263544; }
-            QPushButton#primary { background: #2378bd; color: white; font-weight: 750; }
-            QPushButton:disabled, QPushButton#primary:disabled { background: #1b2026; color: #687584; }
-            QTableWidget { background: #171e26; alternate-background-color: #1c2530; gridline-color: #2b3744; border: 1px solid #2b3744; selection-background-color: #263d54; selection-color: white; }
-            QHeaderView::section { background: #202a35; color: #edf2f7; padding: 7px; border: 0; border-bottom: 1px solid #2b3744; font-weight: 650; }
-        """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
