@@ -753,7 +753,7 @@ seleccionar un rango de hasta doce meses (AAAAMM, inclusivo) y consultar:
   deudor/acreedor; selector de cuenta y paginación.
 - **Por cobrar / por pagar reconocidas**: detalle de los importes comerciales
   contabilizados dentro del rango. No se infiere que estén pendientes ni
-  vencidos, pues todavía no se registran cobros o pagos.
+  vencidos. Los saldos reales se consultan en las pantallas de cartera.
 - **Movimientos por grupo**: cuentas de ventas, compras/servicios, IGV,
   comerciales, efectivo e inventarios según los códigos registrados (PCGE).
   Los grupos sin cuentas registradas no indican existencias ni dinero real.
@@ -767,9 +767,44 @@ período explícito. Los saldos son exclusivamente los del historial registrado
 en Syscontable; no incluyen apertura externa ni ajustes no contabilizados.
 Un asiento inconsistente bloquea el informe. El límite de historial es 30.000
 asientos; si se supera, no se ofrecen totales parciales. No hay migraciones
-nuevas, modificaciones de asientos, consultas ni envíos a SUNAT.
+nuevas para estos informes, modificaciones de asientos, consultas ni envíos a SUNAT.
 
-Quedan pendientes los flujos de cobros/pagos y conciliación bancaria, control
+Quedan pendientes la conciliación bancaria y tesorería general, control
 físico de inventario/kárdex, asientos de apertura, destino y ajustes/cierre,
 así como estados financieros completos. No se generan módulos ni botones de
 envío o informes oficiales no disponibles.
+
+
+### Cuentas por cobrar y pagar (fase 5.2)
+
+Desde **Cuentas por cobrar** o **Cuentas por pagar**, consultar el saldo al día
+de hoy o a una fecha pasada. Solo aparece el comprobante ordinario en PEN que
+ya tenga asiento de reconocimiento local. El vencimiento existente se muestra
+si fue informado; no se inventan vencimientos. Buscar por cliente/proveedor,
+RUC o documento, filtrar pendientes, vencidos o liquidados y exportar a Excel.
+
+Para registrar un cobro o pago efectivamente realizado: consultar al día de
+hoy, seleccionar el documento, escoger fecha (no posterior a hoy ni anterior
+al reconocimiento o último movimiento), cuenta imputable de efectivo del grupo
+10 de la empresa, importe y referencia. Revisar y confirmar el asiento. Para
+planes previos, **Plan contable → Completar cuentas del diario** permite
+incorporar las cuentas 101/1041 y sus grupos faltantes sin sustituir cuentas.
+No se presume disponibilidad bancaria ni se ordenan transferencias.
+
+El Diario y Mayor incluyen dos líneas de liquidación con identificador CP-n:
+cobro Debe efectivo / Haber cuenta comercial original; pago Debe cuenta
+comercial original / Haber efectivo. El saldo se reduce por el importe
+confirmado, no se duplica el reconocimiento ni se registra nuevamente IGV.
+Desde **Ver movimientos** se puede reversar un movimiento original una sola
+vez, mediante otro asiento inverso fechado y referenciado, sin borrar nada.
+Las consultas históricas muestran ambos movimientos según su fecha efectiva.
+
+La API valida empresa, saldo, cuenta, fecha, confirmación y versión del
+historial. La escritura transaccional bloquea la empresa y se protege por
+identificador de solicitud único y referencia repetida exacta; si cambia el
+saldo debe consultarse nuevamente. La migración e4a9c71b2d60 agrega solo
+movimientos_cartera; no altera comprobantes, asientos confirmados ni credenciales.
+En desarrollo: detener API, ejecutar `python -m alembic upgrade head`, reiniciar.
+No incluye registro de anticipos, notas de crédito, retenciones, detracciones,
+diferencias de cambio, saldos de apertura, tesorería general ni conciliación
+bancaria; no se conecta ni transmite registros a SUNAT.

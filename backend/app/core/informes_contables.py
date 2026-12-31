@@ -9,8 +9,8 @@ CLAVES = ("anterior_deudor", "anterior_acreedor", "debe", "haber",
           "final_deudor", "final_acreedor")
 ALCANCE = ("Solo asientos registrados en Syscontable, en PEN. El saldo anterior parte del "
            "historial local disponible; no incluye saldos externos. Cuentas comerciales: "
-           "importes reconocidos, no saldos pendientes ni vencimientos. Sin cobros, pagos, "
-           "kárdex ni cierre contable completo; no constituye estados financieros definitivos.")
+           "importes reconocidos, no saldos pendientes; los saldos pendientes y vencimientos se consultan en Cartera. "
+           "Incluye liquidaciones registradas localmente; sin kárdex ni cierre completo.")
 
 
 def validar_rango(desde, hasta):
@@ -66,6 +66,10 @@ def _grupo(codigo):
     return p if p in ("10", "70") else "otros"
 
 
+def orden_asiento(identificador):
+    return (1, int(identificador[3:])) if isinstance(identificador, str) and identificador.startswith("CP-") else (0, int(identificador))
+
+
 def calcular_informes(asientos, desde, hasta):
     """Saldo anterior neto de líneas locales previas + movimientos del rango.
 
@@ -77,7 +81,7 @@ def calcular_informes(asientos, desde, hasta):
     movimientos, cartera = [], []
     n_anteriores = n_rango = 0
     cartera_totales = {"VENTA": CERO, "COMPRA": CERO}
-    for a in sorted(asientos, key=lambda x: (x["periodo"], x["fecha_contable"], x["id"])):
+    for a in sorted(asientos, key=lambda x: (x["periodo"], x["fecha_contable"], orden_asiento(x["id"]))):
         if a["periodo"] > hasta:
             continue
         try:
@@ -88,7 +92,10 @@ def calcular_informes(asientos, desde, hasta):
                 raise ValueError("Documento de origen incompleto.")
             if fecha.strftime("%Y%m") != a["periodo"] or a["documento"].get("moneda") != "PEN":
                 raise ValueError("Período o moneda no reconocidos.")
-            if not a["lineas"] or a["tipo_operacion"] not in ("COMPRA", "VENTA"):
+            op = a["tipo_operacion"]
+            reconocimiento = op in ("COMPRA", "VENTA")
+            liquidacion = op in ("COBRO", "PAGO", "REVERSO_COBRO", "REVERSO_PAGO")
+            if not a["lineas"] or not (reconocimiento or liquidacion):
                 raise ValueError("Asiento sin líneas o tipo no reconocido.")
             total = _monto(a["total"])
             lineas = []
@@ -101,12 +108,18 @@ def calcular_informes(asientos, desde, hasta):
                 lineas.append((l, d, h))
             if total <= CERO or sum(d for _, d, _ in lineas) != total or sum(h for _, _, h in lineas) != total:
                 raise ValueError("Asiento no cuadrado.")
-            venta = a["tipo_operacion"] == "VENTA"
+            venta = op in ("VENTA", "COBRO", "REVERSO_COBRO")
             comerciales = [(l, d, h) for l,d,h in lineas
                             if l["cuenta_codigo"].startswith(("12", "13") if venta else ("42", "43"))]
+            comercial_debe = venta if reconocimiento else (not venta) != op.startswith("REVERSO")
             if (len(comerciales) != 1 or
-                    (comerciales[0][1:]) != ((total, CERO) if venta else (CERO, total))):
+                    (comerciales[0][1:]) != ((total, CERO) if comercial_debe else (CERO, total))):
                 raise ValueError("Contrapartida comercial no reconocida.")
+            if liquidacion:
+                efectivo = [l for l in lineas if l[0]["cuenta_codigo"].startswith("10")]
+                if (len(lineas) != 2 or len(efectivo) != 1 or
+                    efectivo[0][1:] != ((CERO,total) if comercial_debe else (total,CERO))):
+                    raise ValueError("Liquidación comercial no reconocida.")
         except (ValueError, InvalidOperation, TypeError, KeyError, AttributeError) as exc:
             raise ValueError(f"Revisa el asiento local #{a['id']}: no se puede generar el informe con datos inconsistentes.") from exc
 
@@ -132,7 +145,7 @@ def calcular_informes(asientos, desde, hasta):
                               debe=d, haber=h)
             movimiento.update(_lados(c["anterior"] + c["debe"] - c["haber"], "saldo"))
             movimientos.append(_strings(movimiento))
-        if not anterior:
+        if not anterior and reconocimiento:
             l, _, _ = comerciales[0]
             cartera.append(_strings(dict(
                 asiento_id=a["id"], operacion=a["tipo_operacion"], fecha=a["fecha_contable"],
@@ -163,7 +176,7 @@ def calcular_informes(asientos, desde, hasta):
     # conciliación bancaria. Las cuentas no registradas se identifican como tales.
     return dict(
         balance=balance, totales=_strings(totales),
-        movimientos=sorted(movimientos, key=lambda x: (x["cuenta"], x["fecha"], x["asiento_id"], x["orden"])),
+        movimientos=sorted(movimientos, key=lambda x: (x["cuenta"], x["fecha"], orden_asiento(x["asiento_id"]), x["orden"])),
         cartera=cartera, cartera_totales=_strings(cartera_totales),
         grupos=[_strings(g) for g in grupos.values()],
         asientos_anteriores=n_anteriores, asientos_rango=n_rango,

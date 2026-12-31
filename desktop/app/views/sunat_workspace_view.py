@@ -18,6 +18,7 @@ from desktop.app.views.sire_periodos_view import SirePeriodosView
 from desktop.app.views.plan_contable_view import PlanContableView
 from desktop.app.views.libro_diario_view import LibroDiarioView
 from desktop.app.views.informes_contables_view import InformesContablesView
+from desktop.app.views.cartera_view import CarteraView
 from desktop.app.version import VERSION
 
 
@@ -66,7 +67,9 @@ class SunatWorkspaceView(QWidget):
             ("▤   Plan contable", 4),
             ("▤   Libro Diario", 5),
             ("▤   Informes contables", 6),
-            ("↻   Actualizar sistema", 7),
+            ("▤   Cuentas por cobrar", 7),
+            ("▤   Cuentas por pagar", 8),
+            ("↻   Actualizar sistema", 9),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -118,6 +121,11 @@ class SunatWorkspaceView(QWidget):
         self.informes_view = InformesContablesView(self.empresa_id, self.api)
         self.informes_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.informes_view)
+        self.cobrar_view = CarteraView(self.empresa_id,self.api,"VENTA")
+        self.pagar_view = CarteraView(self.empresa_id,self.api,"COMPRA")
+        for vista in (self.cobrar_view,self.pagar_view):
+            vista.busy_changed.connect(self._operation_busy_changed)
+            self.pages.addWidget(vista)
         self.update_view = UpdateView()
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
@@ -190,8 +198,10 @@ class SunatWorkspaceView(QWidget):
         return page
 
     def _show_page(self, index: int):
-        if self.pages.widget(index) is self.informes_view and self.pages.currentIndex() != index:
-            self.informes_view.invalidar()
+        if self.pages.widget(index) in (self.informes_view,self.cobrar_view,self.pagar_view) and self.pages.currentIndex() != index:
+            self.pages.widget(index).invalidar()
+        if self.pages.widget(index) is self.libro_diario_view and self.pages.currentIndex() != index:
+            self.libro_diario_view._cambiar_periodo()
         self.pages.setCurrentIndex(index)
         for position, button in enumerate(self.nav_buttons):
             button.setObjectName("navActive" if position == index else "")
@@ -206,7 +216,7 @@ class SunatWorkspaceView(QWidget):
         self.logout_button.setEnabled(not busy)
 
     def _logout(self):
-        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy or self.libro_diario_view.is_busy or self.informes_view.is_busy:
+        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy or self.libro_diario_view.is_busy or self.informes_view.is_busy or self.cobrar_view.is_busy or self.pagar_view.is_busy:
             return
         worker = self.update_view._worker
         if worker is not None and worker.isRunning():

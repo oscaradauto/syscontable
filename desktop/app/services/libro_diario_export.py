@@ -51,7 +51,7 @@ def guardar_diario_excel(path, resultado):
             ("RUC", resultado["ruc"]), ("Período", resultado["periodo"]),
             ("Asientos registrados", len(resultado["asientos"])),
             ("Debe PEN", Decimal(resultado["total_debe"])), ("Haber PEN", Decimal(resultado["total_haber"])),
-            ("Alcance", "Diario local: reconocimiento de compras y ventas; no formato oficial de presentación."),
+            ("Alcance", "Diario local: reconocimiento, cobros, pagos y reversos; no formato oficial de presentación."),
         ):
             append(summary, (k, v))
         ws = wb.create_sheet("Libro Diario")

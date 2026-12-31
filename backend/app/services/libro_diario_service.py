@@ -1,5 +1,9 @@
 """Preparación y registro transaccional de asientos en MySQL; sin conexión SUNAT."""
 from datetime import date
+import calendar
+from backend.app.core.cartera import registro_diario
+from backend.app.core.informes_contables import orden_asiento
+from backend.app.services.cartera_service import movimientos_empresa
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -152,5 +156,15 @@ class LibroDiarioService:
                             "tipo_operacion": a.tipo_operacion, "glosa": a.glosa, "documento": a.documento,
                             "lineas": lineas, "total_debe": str(d), "total_haber": str(h),
                             "cuadrado": d == h == a.total and d > 0, "fecha_creacion": a.fecha_creacion.isoformat()})
+        y,m = int(periodo[:4]),int(periodo[4:])
+        movimientos = movimientos_empresa(self.db, empresa_id, date(y,m,calendar.monthrange(y,m)[1]),
+                                           desde=date(y,m,1), limite=MAX_DOCUMENTOS-len(asientos))
+        for movimiento in movimientos:
+            a = registro_diario(movimiento)
+            importe = Decimal(a["total"])
+            debe += importe
+            haber += importe
+            asientos.append(dict(a,total_debe=str(importe),total_haber=str(importe),cuadrado=True))
+        asientos.sort(key=lambda a: (a["fecha_contable"], orden_asiento(a["id"])))
         return {"empresa_id": empresa_id, "ruc": e.ruc, "periodo": periodo, "asientos": asientos,
                 "total_debe": str(debe), "total_haber": str(haber)}

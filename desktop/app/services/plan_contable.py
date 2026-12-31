@@ -30,6 +30,10 @@ INICIAL = (
 )
 # Cuentas comerciales e IGV para el reconocimiento ordinario del Diario.
 DIARIO = (
+    ("10", "Efectivo y equivalentes de efectivo", False),
+    ("101", "Caja", True),
+    ("104", "Cuentas corrientes en instituciones financieras", False),
+    ("1041", "Cuentas corrientes operativas", True),
     ("12", "Cuentas comerciales por cobrar a terceros", False),
     ("121", "Comprobantes por cobrar", False),
     ("1212", "Comprobantes emitidos en cartera", True),

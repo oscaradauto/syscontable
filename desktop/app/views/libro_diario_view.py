@@ -500,8 +500,8 @@ class LibroDiarioView(QWidget):
 
     def _detalle_fila(self, item):
         if self._resultado:
-            asiento_id = int(self._filas[self._page*PAGE + item.row()][0])
-            a = next(a for a in self._resultado["asientos"] if a["id"] == asiento_id)
+            asiento_id = self._filas[self._page*PAGE + item.row()][0]
+            a = next(a for a in self._resultado["asientos"] if str(a["id"]) == asiento_id)
             _detalle(self, a, f"Asiento local #{a['id']} · {a['glosa']} · {a['fecha_contable']}")
 
     def _preparar(self):

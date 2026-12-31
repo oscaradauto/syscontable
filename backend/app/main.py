@@ -10,6 +10,7 @@ from backend.app.api.routes.empresas import router as empresas_router
 from backend.app.api.routes.empresa_sunat import router as empresa_sunat_router
 from backend.app.api.routes.comprobantes import router as comprobantes_router
 from backend.app.api.routes.libro_diario import router as libro_diario_router
+from backend.app.api.routes.cartera import router as cartera_router
 from backend.app.api.routes.informes_contables import router as informes_contables_router
 from backend.app.api.routes.cuentas_contables import router as cuentas_contables_router
 from backend.app.api.routes.sire_importacion import router as sire_importacion_router
@@ -137,6 +138,7 @@ app.include_router(
 
 
 app.include_router(libro_diario_router, prefix="/api/v1/empresas", tags=["Libro Diario local"])
+app.include_router(cartera_router, prefix="/api/v1/empresas", tags=["Cartera local"])
 app.include_router(informes_contables_router, prefix="/api/v1/empresas", tags=["Informes contables locales"])
 app.include_router(cuentas_contables_router, prefix="/api/v1/empresas", tags=["Plan contable"])
 app.include_router(sire_importacion_router, prefix="/api/v1/empresas", tags=["Importación SIRE local"])

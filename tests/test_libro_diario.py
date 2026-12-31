@@ -39,6 +39,9 @@ class DiarioApiTests(unittest.TestCase):
                 mig=import_module("backend.migrations.versions.d2e5a71c9b40_libro_diario_local")
                 mig.upgrade()
                 mig.upgrade()  # reanudación idempotente de nuevas tablas
+                cartera=import_module("backend.migrations.versions.e4a9c71b2d60_movimientos_cartera")
+                cartera.upgrade()
+                cartera.upgrade()
             self.assertIn("lineas_asientos_contables",inspect(conn).get_table_names())
         with Session(self.engine) as db:
             db.add_all([Empresa(id=1,ruc="20111111111",razon_social="A",activo=True),
@@ -196,3 +199,104 @@ class DiarioApiTests(unittest.TestCase):
         self.assertEqual(len(self.client.get(self.url()).json()["asientos"]), 2)
         with patch("backend.app.services.informes_contables_service.MAX_ASIENTOS", 1):
             self.assertEqual(self.client.get(url, params={"desde":PER,"hasta":PER}).status_code, 400)
+
+    def _cartera_origen(self, i, venta=True, empresa=1, vencimiento=None):
+        self.crear(i,venta=venta,empresa=empresa,periodo="202312",fecha=date(2023,12,15),
+                   fecha_vencimiento=vencimiento)
+        libro="rvie" if venta else "rce"
+        url=self.url(empresa,"202312")
+        p=self.client.post(url+"/previsualizar",json=self.datos(libro)).json()
+        seleccion=[{"comprobante_id":f["comprobante_id"],"huella":f["huella"]}
+                   for f in p["filas"] if f["estado"]=="LISTO"]
+        r=self.client.post(url+"/confirmar",json=self.datos(libro)|dict(confirmado=True,seleccion=seleccion))
+        self.assertEqual(r.status_code,200,r.text)
+        return r.json()["asientos"][0]
+
+    @staticmethod
+    def _cartera_datos(version=0, **kw):
+        from uuid import uuid4
+        return dict(fecha="2024-01-05",referencia="OP-001",importe="40.00",cuenta_efectivo="1041",
+                    version=version,solicitud=str(uuid4()),confirmado=True)|kw
+
+    def test_cartera_cobros_pagos_saldos_diario_mayor_y_reverso(self):
+        v=self._cartera_origen(1,vencimiento=date(2023,12,31))
+        p=self._cartera_origen(2,venta=False)
+        base="/api/v1/empresas/1/cartera"
+        url=f"{base}/{v}/movimientos"
+        listar=lambda op,al: self.client.get(base,params={"operacion":op,"al":al}).json()["filas"]
+        f=listar("VENTA","2024-01-04")[0]
+        self.assertEqual((f["saldo"],f["dias_vencido"]),("118.00",4))
+        datos=self._cartera_datos()
+        r=self.client.post(url,json=datos)
+        self.assertEqual(r.status_code,200,r.text)
+        mid=r.json()["movimiento_id"]
+        self.assertTrue(self.client.post(url,json=datos).json()["repetido"])
+        self.assertEqual(self.client.post(url,json=self._cartera_datos()).status_code,409)
+        self.assertEqual(self.client.post(url,json=self._cartera_datos(mid,importe="80")).status_code,400)
+        self.assertEqual(listar("VENTA","2024-01-04")[0]["saldo"],"118.00")
+        f=listar("VENTA","2024-01-05")[0]
+        self.assertEqual((f["liquidado"],f["saldo"],f["estado"]),("40.00","78.00","PARCIAL"))
+        r=self.client.post(url,json=self._cartera_datos(mid,fecha="2024-01-10",importe="78",referencia="OP-002"))
+        self.assertEqual(r.status_code,200,r.text)
+        m2=r.json()["movimiento_id"]
+        self.assertEqual(listar("VENTA","2024-01-10")[0]["estado"],"LIQUIDADO")
+        r=self.client.post(f"{base}/{p}/movimientos",json=self._cartera_datos(importe="118",referencia="PAGO-01"))
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(listar("COMPRA","2024-01-05")[0]["saldo"],"0.00")
+        diario=self.client.get(self.url(1,"202401")).json()
+        self.assertEqual(len(diario["asientos"]),3)
+        self.assertEqual(diario["total_debe"],"236.00")
+        self.assertEqual(diario["total_haber"],"236.00")
+        por_id={a["id"]:a for a in diario["asientos"]}
+        self.assertEqual(por_id[f"CP-{mid}"]["lineas"][0]["cuenta_codigo"],"1041")
+        self.assertEqual(por_id[f"CP-{mid}"]["lineas"][1]["cuenta_codigo"],"1212")
+        informe=self.client.get("/api/v1/empresas/1/informes-contables",params={"desde":"202401","hasta":"202401"})
+        self.assertEqual(informe.status_code,200,informe.text)
+        b={f["cuenta"]:f for f in informe.json()["balance"]}
+        self.assertEqual(b["1212"]["final_deudor"],"0.00")
+        self.assertEqual(b["4212"]["final_acreedor"],"0.00")
+        self.assertEqual(informe.json()["cartera_totales"],{"VENTA":"0.00","COMPRA":"0.00"})
+        rev=self._cartera_datos(m2,fecha="2024-02-01",referencia="Corrección")
+        rev.pop("importe");rev.pop("cuenta_efectivo")
+        r=self.client.post(f"{url}/{mid}/reversar",json=rev)
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(listar("VENTA","2024-01-31")[0]["saldo"],"0.00")
+        self.assertEqual(listar("VENTA","2024-02-01")[0]["saldo"],"40.00")
+        detalle=self.client.get(f"{base}/{v}",params={"al":"2024-02-01"}).json()
+        self.assertTrue(detalle["movimientos"][0]["revertido"])
+        self.assertEqual(detalle["movimientos"][-1]["reverso_de"],mid)
+        self.assertTrue(self.client.post(f"{url}/{mid}/reversar",json=rev).json()["repetido"])
+        from uuid import uuid4
+        self.assertEqual(self.client.post(f"{url}/{mid}/reversar",json=rev|dict(
+            version=r.json()["movimiento_id"],solicitud=str(uuid4()))).status_code,409)
+        # El asiento de reconocimiento queda intacto; el reverso se contabiliza en su fecha.
+        self.assertEqual(len(self.client.get(self.url(1,"202312")).json()["asientos"]),2)
+        informe=self.client.get("/api/v1/empresas/1/informes-contables",params={"desde":"202402","hasta":"202402"}).json()
+        b={f["cuenta"]:f for f in informe["balance"]}
+        self.assertTrue(informe["cuadrado"])
+        self.assertEqual(b["1212"]["final_deudor"],"40.00")
+        self.assertEqual(b["1041"]["final_acreedor"],"40.00")
+
+    def test_cartera_rechaza_empresa_ajena_entradas_invalidas_y_duplicados(self):
+        v=self._cartera_origen(1)
+        otro=self._cartera_origen(2,empresa=2)
+        base="/api/v1/empresas/1/cartera"
+        url=f"{base}/{v}/movimientos"
+        self.assertEqual(self.client.post(f"{base}/{otro}/movimientos",json=self._cartera_datos()).status_code,404)
+        self.assertEqual(self.client.post(url.replace("/1/","/3/"),json=self._cartera_datos()).status_code,400)
+        for datos in (dict(importe="-10"),dict(importe="0.001"),dict(confirmado=False),
+                      dict(cuenta_efectivo="70321"),dict(cuenta_efectivo="10"),dict(fecha="2023-12-14"),
+                      dict(fecha="9999-12-31"),dict(importe="119"),dict(referencia="   ")):
+            with self.subTest(datos=datos):
+                self.assertIn(self.client.post(url,json=self._cartera_datos(**datos)).status_code,(400,422))
+        with LocalTestClient(app,authorized=False) as client:
+            self.assertEqual(client.post(url,json=self._cartera_datos()).status_code,401)
+        d=self._cartera_datos()
+        r=self.client.post(url,json=d)
+        self.assertEqual(r.status_code,200,r.text)
+        mid=r.json()["movimiento_id"]
+        self.assertEqual(self.client.post(url,json=d|dict(importe="41")).status_code,409)
+        self.assertEqual(self.client.post(url,json=self._cartera_datos(mid)).status_code,409)
+        self.assertEqual(self.client.post(url,json=self._cartera_datos(mid,fecha="2024-01-04",referencia="OTRA")).status_code,400)
+        self.assertEqual(self.client.get(f"{base}/{otro}",params={"al":"2024-01-31"}).status_code,404)
+        self.assertEqual(len(self.client.get(self.url(1,"202401")).json()["asientos"]),1)

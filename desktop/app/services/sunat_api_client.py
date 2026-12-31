@@ -106,6 +106,20 @@ class SunatApiClient:
         return self._request("GET", f"/api/v1/empresas/{empresa_id}/informes-contables",
                              params={"desde": desde, "hasta": hasta}, timeout=max(self.timeout, 90))
 
+    def consultar_cartera(self, empresa_id, operacion, al):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/cartera",
+                             params={"operacion": operacion, "al": al}, timeout=max(self.timeout, 90))
+
+    def detalle_cartera(self, empresa_id, asiento_id, al):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/cartera/{asiento_id}",
+                             params={"al": al}, timeout=max(self.timeout, 90))
+
+    def registrar_cartera(self, empresa_id, asiento_id, datos, reverso_id=None):
+        path = f"/api/v1/empresas/{empresa_id}/cartera/{asiento_id}/movimientos"
+        if reverso_id is not None:
+            path += f"/{reverso_id}/reversar"
+        return self._request("POST", path, json=datos, timeout=max(self.timeout, 90))
+
     def preparar_diario(self, empresa_id, periodo, datos):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/libro-diario/{periodo}/previsualizar",
                              json=datos, timeout=max(self.timeout, 90))

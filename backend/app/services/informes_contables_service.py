@@ -1,5 +1,9 @@
 """Consultas de solo lectura de empresa y Diario. No llama servicios SUNAT."""
+import calendar
+from datetime import date
 from sqlalchemy import func, select
+from backend.app.core.cartera import registro_diario
+from backend.app.services.cartera_service import movimientos_empresa
 from sqlalchemy.orm import selectinload
 
 from backend.app.core.informes_contables import calcular_informes, validar_rango
@@ -36,6 +40,10 @@ class InformesContablesService:
                               debe=str(l.debe), haber=str(l.haber)) for l in a.lineas])
             for a in asientos
         ]
+        y,m = int(hasta[:4]),int(hasta[4:])
+        movimientos = movimientos_empresa(self.db, empresa_id, date(y,m,calendar.monthrange(y,m)[1]),
+                                          limite=MAX_ASIENTOS-len(asientos))
+        registros.extend(registro_diario(m) for m in movimientos)
         r = calcular_informes(registros, desde, hasta)
         # Cobertura explícita: no confundir un Diario parcial con toda la contabilidad.
         tiene_asiento = select(AsientoContable.id).where(

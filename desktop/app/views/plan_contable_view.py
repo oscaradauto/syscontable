@@ -182,7 +182,7 @@ class PlanContableView(QWidget):
         cuentas = cuentas_diario_faltantes(self.cuentas)
         if self.cargado and cuentas and QMessageBox.question(
                 self, "Completar cuentas",
-                f"Agregar {len(cuentas)} cuentas comerciales e IGV faltantes. No se reemplazará ninguna cuenta existente. ¿Continuar?"
+                f"Agregar {len(cuentas)} cuentas comerciales, de efectivo e IGV faltantes. No se reemplazará ninguna cuenta existente. ¿Continuar?"
         ) == QMessageBox.StandardButton.Yes:
             self._guardar(cuentas)
 
