@@ -37,6 +37,30 @@ Name: "{autoprograms}\Iniciar API Syscontable"; Filename: "{app}\IniciarBackend.
 Filename: "{app}\Syscontable.exe"; Parameters: "--after-update"; Flags: nowait skipifsilent
 
 [Code]
+var
+  LegacySilentUpgrade: Boolean;
+
+procedure InitializeWizard;
+var
+  I: Integer;
+begin
+  { Older releases launch the installer with /VERYSILENT. The new installer
+    can show its own installation progress even on that first upgrade. }
+  LegacySilentUpgrade := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/VERYSILENT') = 0 then
+      LegacySilentUpgrade := True;
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+begin
+  if LegacySilentUpgrade and not WizardForm.Visible then
+  begin
+    WizardForm.Caption := 'Actualizando Syscontable a la versión {#AppVersion}';
+    WizardForm.Show;
+  end;
+end;
+
 function SetProcessEnvironment(Name, Value: String): Integer;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
@@ -48,6 +72,7 @@ begin
     also uses silent mode, so it receives this confirmation on its first upgrade. }
   if (CurStep = ssDone) and WizardSilent then
   begin
+    if LegacySilentUpgrade then WizardForm.Hide;
     MsgBox('Sistema actualizado correctamente a la versión {#AppVersion}.' + #13#10 +
       'Pulsa Aceptar para reiniciar Syscontable y volver a Conexión SUNAT.',
       mbInformation, MB_OK);
