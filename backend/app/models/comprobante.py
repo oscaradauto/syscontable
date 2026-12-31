@@ -13,10 +13,12 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     text,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.models.base import Base
+from backend.app.core.identidad_comprobante import clave_datos, huella_clave
 
 
 class Comprobante(Base):
@@ -30,7 +32,7 @@ class Comprobante(Base):
             name="chk_comprobantes_tipo_operacion",
         ),
         CheckConstraint(
-            "origen IN ('MANUAL', 'EXCEL', 'CSV', 'XML')",
+            "origen IN ('MANUAL', 'EXCEL', 'CSV', 'XML', 'SIRE')",
             name="chk_comprobantes_origen",
         ),
         CheckConstraint(
@@ -53,11 +55,8 @@ class Comprobante(Base):
         ),
         UniqueConstraint(
             "empresa_id",
-            "tipo_operacion",
-            "tipo_comprobante",
-            "serie",
-            "numero",
-            name="uq_comprobantes_documento_empresa",
+            "identidad",
+            name="uq_comprobantes_identidad_empresa",
         ),
         Index(
             "ix_comprobantes_empresa_fecha",
@@ -87,6 +86,9 @@ class Comprobante(Base):
     tipo_comprobante: Mapped[str] = mapped_column(String(2), nullable=False)
     serie: Mapped[str] = mapped_column(String(20), nullable=False)
     numero: Mapped[str] = mapped_column(String(20), nullable=False)
+
+    identidad: Mapped[str] = mapped_column(String(64), nullable=False)
+    fuente_sire: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     # Documento original al que hace referencia una nota de crédito o débito.
     tipo_comprobante_modificado: Mapped[str | None] = mapped_column(
@@ -182,3 +184,9 @@ class Comprobante(Base):
             "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
         ),
     )
+
+
+@event.listens_for(Comprobante, "before_insert")
+@event.listens_for(Comprobante, "before_update")
+def _asignar_identidad(mapper, connection, target):
+    target.identidad = huella_clave(clave_datos(target))

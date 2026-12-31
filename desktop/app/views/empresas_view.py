@@ -21,15 +21,6 @@ from PySide6.QtWidgets import (
 from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
 
 
-APP_BG = "#0f1216"
-CARD_BG = "#151a20"
-CARD_BG_SOFT = "#181e25"
-BORDER = "#2a323c"
-TEXT = "#f0f2f5"
-MUTED = "#8f9baa"
-BLUE = "#4da6ff"
-
-
 class EmpresasView(QWidget):
     """Administración de empresas registradas en Syscontable."""
 
@@ -37,104 +28,8 @@ class EmpresasView(QWidget):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
         self._selected_empresa_id: int | None = None
-        self._apply_theme()
         self._build_ui()
         self._load_companies()
-
-    def _apply_theme(self):
-        self.setStyleSheet(
-            f"""
-            QWidget {{
-                background-color: {APP_BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 10pt;
-            }}
-            QGroupBox {{
-                background-color: {CARD_BG};
-                border: 1px solid {BORDER};
-                border-radius: 12px;
-                margin-top: 12px;
-                padding: 16px 12px 12px 12px;
-                font-weight: 700;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 14px;
-                padding: 0 6px;
-                color: {TEXT};
-            }}
-            QLabel#pageTitle {{
-                font-size: 20px;
-                font-weight: 750;
-                color: {TEXT};
-                background: transparent;
-            }}
-            QLabel#muted {{
-                color: {MUTED};
-                background: transparent;
-            }}
-            QLineEdit {{
-                background-color: {CARD_BG_SOFT};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 9px 10px;
-                min-height: 20px;
-            }}
-            QLineEdit:focus {{
-                border: 1px solid {BLUE};
-            }}
-            QTableWidget {{
-                background-color: {CARD_BG};
-                alternate-background-color: {CARD_BG_SOFT};
-                gridline-color: {BORDER};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                selection-background-color: #263d54;
-                selection-color: {TEXT};
-            }}
-            QHeaderView::section {{
-                background-color: {CARD_BG_SOFT};
-                color: {TEXT};
-                border: none;
-                border-bottom: 1px solid {BORDER};
-                padding: 8px;
-                font-weight: 700;
-            }}
-            QPushButton {{
-                background-color: rgba(255,255,255,15);
-                color: {TEXT};
-                border-radius: 16px;
-                padding: 9px 16px;
-                border: 1px solid rgba(255,255,255,25);
-                font-weight: 650;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(255,255,255,25);
-            }}
-            QPushButton:disabled {{
-                color: #687584;
-                background-color: #1b2026;
-                border-color: {BORDER};
-            }}
-            QPushButton#primaryButton {{
-                background-color: {BLUE};
-                color: white;
-                border: none;
-                font-weight: 750;
-            }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 7px;
-                margin: 4px 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: rgba(255,255,255,45);
-                border-radius: 3px;
-                min-height: 25px;
-            }}
-            """
-        )
 
     def _build_ui(self):
         outer = QVBoxLayout(self)

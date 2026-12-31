@@ -222,6 +222,27 @@ class DescargaTests(unittest.TestCase):
         self.assertIn("comprobantes.tipo_operacion", sql)
         self.db.commit.assert_not_called()
 
+    def test_propuesta_incluye_original_solo_para_consulta_de_descarga(self):
+        body = zip_txt(txt())
+        self.svc._request_binary = Mock(return_value=body)
+        self.svc._request_json.return_value = self.record()
+        resultado = self.svc.consultar(7, "rvie", PERIODO, TICKET, True)
+        self.assertEqual(b64decode(resultado["archivo_b64"]), body)
+        self.assertEqual(resultado["extension"], "zip")
+        self.assertEqual(resultado["partes"], 1)
+        self.assertEqual(resultado["comparacion"]["total_sunat"], 1)
+        interno = self.svc.consultar(7, "rvie", PERIODO, TICKET)
+        self.assertNotIn("archivo_b64", interno)
+        self.db.commit.assert_not_called()
+
+    def test_agrupa_partes_zip_y_txt_sin_modificar_contenido(self):
+        body = zip_txt(txt())
+        data = txt(numero="2")
+        resultado = self.svc._originales([body, data])
+        with ZipFile(BytesIO(b64decode(resultado["archivo_b64"]))) as zipfile:
+            self.assertEqual(zipfile.read("parte_001.zip"), body)
+            self.assertEqual(zipfile.read("parte_002.txt"), data)
+
     def test_propuesta_vacia_explicita_no_confunde_error_generico(self):
         self.svc._request_json.side_effect = SunatApiError("Sin documentos", 400, ["1070"])
         result = self.svc.solicitar(7, "rvie", PERIODO)
@@ -249,7 +270,7 @@ class DescargaTests(unittest.TestCase):
         b.status_code = 200
         b.iter_content.return_value = [body]
         request.side_effect = [a,b,b]
-        self.assertEqual(self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/test","token",{},10000),body)
+        self.assertEqual(self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/v1/contribuyente/migeigv/libros/rvierce/gestionprocesosmasivos/web/masivo/archivoreporte","token",{},10000),body)
         self.svc.oauth.obtener_token.assert_called_with(7, "sire", force_refresh=True)
         with self.assertRaises(ValueError):
-            self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/test","token",{},10)
+            self.svc._request_binary(7,"https://api-sire.sunat.gob.pe/v1/contribuyente/migeigv/libros/rvierce/gestionprocesosmasivos/web/masivo/archivoreporte","token",{},10)

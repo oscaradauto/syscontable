@@ -1,0 +1,448 @@
+"""Vista de los comprobantes recuperados de SUNAT y exportación local."""
+from io import BytesIO
+from pathlib import Path
+from zipfile import is_zipfile
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
+                               QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QLineEdit, QMessageBox, QDialogButtonBox)
+
+from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_excel, guardar_txts,
+                                                resumen_totales)
+
+from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
+from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.views.plan_contable_view import abrir_plan_contable
+from desktop.app.views.sire_import_dialog import SireImportDialog
+
+POR_PAGINA = 150
+
+
+class _ElegirCuenta(QDialog):
+    def __init__(self, parent, cuentas, cantidad, anterior=None):
+        super().__init__(parent)
+        self.setWindowTitle("Asignar cuenta contable")
+        self.resize(560, 230)
+        self.cuentas = cuentas
+        layout = QVBoxLayout(self)
+        info = QLabel(f"{cantidad} comprobante(s) seleccionado(s). Solo se modifica la clasificación local.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Buscar cuenta por código o nombre")
+        layout.addWidget(self.search)
+        self.combo = QComboBox()
+        self.combo.setMinimumContentsLength(25)
+        layout.addWidget(self.combo)
+        self.actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setText("Guardar cuenta")
+        self.actions.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.actions.accepted.connect(self.accept)
+        self.actions.rejected.connect(self.reject)
+        layout.addWidget(self.actions)
+        self.search.textChanged.connect(self._filter)
+        self.combo.currentIndexChanged.connect(self._selection)
+        self._filter()
+        if anterior:
+            i = self.combo.findData(anterior)
+            if i >= 0:
+                self.combo.setCurrentIndex(i)
+
+    def _filter(self, *_):
+        q = self.search.text().strip().casefold()
+        self.combo.clear()
+        if not q:
+            self.combo.addItem("Sin cuenta (quitar clasificación)", "")
+        for c in self.cuentas:
+            if c["activa"] and c["imputable"] and q in (c["codigo"] + " " + c["nombre"]).casefold():
+                self.combo.addItem(c["codigo"] + " · " + c["nombre"], c["codigo"])
+        # No seleccionar automáticamente la primera opción si hay varias cuentas.
+        self.combo.setCurrentIndex(-1)
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
+
+    def _selection(self, *_):
+        self.actions.button(QDialogButtonBox.StandardButton.Save).setEnabled(self.combo.currentIndex() >= 0)
+
+
+
+class _ExportSignals(QObject):
+    terminado = Signal(str)
+
+
+class _ExportTask(QRunnable):
+    def __init__(self, path, consulta):
+        super().__init__()
+        self.path, self.consulta = path, consulta
+        self.signals = _ExportSignals()
+
+    def run(self):
+        try:
+            guardar_excel(self.path, self.consulta)
+        except (OSError, ValueError) as exc:
+            self.signals.terminado.emit(str(exc))
+        except Exception:
+            self.signals.terminado.emit("No fue posible generar el Excel.")
+        else:
+            self.signals.terminado.emit("")
+
+
+class SireConsultaDialog(QDialog):
+    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True):
+        super().__init__(parent)
+        self.consulta = consulta
+        self.api, self.empresa_id = api, empresa_id
+        self._catalogo = []
+        self._cuentas_cargadas = False
+        self._identidades = identidades_elegibles(consulta.libro, consulta.documentos or [])
+        self._task = None
+        self._page = 0
+        self.setWindowTitle(f"{consulta.libro.upper()} · {consulta.periodo} · {consulta.origen}")
+        self.resize(1250, 660)
+        self.setMinimumSize(760, 480)
+        layout = QVBoxLayout(self)
+        title = QLabel(f"{consulta.libro.upper()} · {consulta.periodo[:4]}/{consulta.periodo[4:]} · {consulta.origen}")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        info = QLabel(f"RUC: {consulta.ruc or 'no informado'}" + (f" · Ticket: {consulta.ticket or 'archivo local'}" if consulta.origen != "COMPROBANTES LOCALES" else ""))
+        info.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(info)
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self._resumen()
+        self.selector = QComboBox()
+        if consulta.documentos is not None:
+            self.selector.addItem("Comprobantes interpretados", -1)
+        for i, archivo in enumerate(consulta.archivos):
+            self.selector.addItem(f"TXT original · {archivo.nombre}", i)
+        self.selector.currentIndexChanged.connect(self._cambiar_vista)
+        self.selector.setVisible(self.selector.count() > 1)
+        layout.addWidget(self.selector)
+        self.table = QTableWidget()
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.itemSelectionChanged.connect(self._habilitar_asignacion)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.itemDoubleClicked.connect(self._detalle)
+        layout.addWidget(self.table, 1)
+        pages = QHBoxLayout()
+        pages.addStretch()
+        self.previous = QPushButton("Anterior")
+        self.previous.clicked.connect(lambda: self._cambiar_pagina(-1))
+        pages.addWidget(self.previous)
+        self.page_label = QLabel()
+        pages.addWidget(self.page_label)
+        self.next = QPushButton("Siguiente")
+        self.next.clicked.connect(lambda: self._cambiar_pagina(1))
+        pages.addWidget(self.next)
+        layout.addLayout(pages)
+        self.message = QLabel("Doble clic sobre una fila para ver todos sus campos.")
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+        cuentas = QHBoxLayout()
+        self.plan_button = QPushButton("Plan contable")
+        self.plan_button.clicked.connect(self._plan)
+        self.recargar_cuentas = QPushButton("Actualizar cuentas")
+        self.recargar_cuentas.clicked.connect(self._cargar_cuentas)
+        self.asignar_button = QPushButton("Asignar cuenta a selección")
+        self.asignar_button.clicked.connect(self._asignar_seleccion)
+        for button in (self.plan_button, self.recargar_cuentas, self.asignar_button):
+            button.setVisible(bool(self.api is not None and self.empresa_id is not None and consulta.documentos))
+            cuentas.addWidget(button)
+        cuentas.addStretch()
+        layout.addLayout(cuentas)
+        controls = QHBoxLayout()
+        self.txt_button = QPushButton("Guardar TXT original" if len(consulta.archivos) <= 1 else "Guardar TXT originales")
+        self.txt_button.clicked.connect(self._guardar_txt)
+        self.txt_button.setVisible(bool(consulta.archivos))
+        controls.addWidget(self.txt_button)
+        self.zip_button = QPushButton("Guardar ZIP original")
+        self.zip_button.clicked.connect(self._guardar_zip)
+        self.zip_button.setVisible(bool(mostrar_zip and consulta.paquete and is_zipfile(BytesIO(consulta.paquete))))
+        controls.addWidget(self.zip_button)
+        self.excel_button = QPushButton("Exportar Excel")
+        self.excel_button.setObjectName("primary")
+        self.excel_button.clicked.connect(self._excel)
+        controls.addWidget(self.excel_button)
+        self.import_button = QPushButton("Importar a " + ("ventas" if consulta.libro == "rvie" else "compras"))
+        self.import_button.clicked.connect(self._importar)
+        self.import_button.setVisible(bool(permitir_importar and self.api is not None and self.empresa_id is not None
+                                          and consulta.paquete and consulta.documentos
+                                          and consulta.origen in ("PROPUESTA NO PRESENTADA", "REGISTRO PRESENTADO")))
+        controls.addWidget(self.import_button)
+        controls.addStretch()
+        self.close_button = QPushButton("Cerrar")
+        self.close_button.clicked.connect(self.reject)
+        controls.addWidget(self.close_button)
+        layout.addLayout(controls)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+        self._render()
+        if self.api is not None and self.empresa_id is not None and consulta.documentos:
+            self._cargar_cuentas()
+
+    def _importar(self):
+        if self._task:
+            return
+        dialog = SireImportDialog(self.consulta, self.api, self.empresa_id, self)
+        dialog.exec()
+        if dialog.importados:
+            self.message.setText(f"{dialog.importados} comprobante(s) guardados. Revisa Comprobantes. Sin cambios en SUNAT.")
+
+    def _aplicar_cuentas(self, result):
+        c = self.consulta
+        if (not isinstance(result, dict) or result.get("ruc") != c.ruc
+                or result.get("periodo") != c.periodo or result.get("libro") != c.libro
+                or not isinstance(result.get("cuentas"), list) or not isinstance(result.get("clasificaciones"), list)):
+            raise ValueError("La respuesta no corresponde a la consulta actual.")
+        mapa = {identidad_documento(c.libro, d): d["cuenta"] for d in result["clasificaciones"]}
+        self._catalogo = result["cuentas"]
+        for key, d in zip(self._identidades, c.documentos):
+            d["cuenta_contable"] = mapa.get(key, "") if key is not None else ""
+        self._cuentas_cargadas = True
+        c.clasificaciones_consultadas = True
+        self._resumen()
+        self._render()
+
+    def _cargar_cuentas(self):
+        if self._task or not self.consulta.documentos:
+            return
+        try:
+            self._aplicar_cuentas(self.api.consultar_clasificaciones(
+                self.empresa_id, self.consulta.libro, self.consulta.periodo))
+            self.message.setText("Selecciona una o varias filas de la página o abre su detalle para asignar una cuenta.")
+        except (SunatApiError, ValueError) as exc:
+            self._cuentas_cargadas = False
+            self.consulta.clasificaciones_consultadas = False
+            for d in self.consulta.documentos:
+                d["cuenta_contable"] = ""
+            self._resumen()
+            self._render()
+            self.message.setText("No se pudieron consultar las cuentas guardadas: " + str(exc))
+
+    def _plan(self):
+        if self._task:
+            return
+        abrir_plan_contable(self, self.empresa_id, self.api)
+        self._cargar_cuentas()
+
+    def _filas_seleccionadas(self):
+        if not self.selector.currentData() == -1:
+            return []
+        return sorted({self._page * POR_PAGINA + ix.row() for ix in self.table.selectionModel().selectedRows()})
+
+    def _habilitar_asignacion(self):
+        if not hasattr(self, "asignar_button"):
+            return
+        normalizado = self.selector.currentData() == -1
+        self.asignar_button.setVisible(bool(self.api is not None and self.empresa_id is not None
+                                             and self.consulta.documentos and normalizado))
+        rows = self._filas_seleccionadas()
+        self.asignar_button.setEnabled(bool(self._cuentas_cargadas and not self._task and rows
+                                            and all(self._identidades[i] is not None for i in rows)
+                                            and (any(c["activa"] and c["imputable"] for c in self._catalogo)
+                                                 or any(self.consulta.documentos[i]["cuenta_contable"] for i in rows))))
+
+    def _asignar_seleccion(self):
+        self._asignar(self._filas_seleccionadas())
+
+    def _asignar(self, indices, parent=None):
+        if not self._cuentas_cargadas or self._task or not indices or any(self._identidades[i] is None for i in indices):
+            return False
+        dialog = _ElegirCuenta(parent or self, self._catalogo, len(indices),
+                               self.consulta.documentos[indices[0]]["cuenta_contable"] if len(indices) == 1 else None)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.combo.currentIndex() < 0:
+            return False
+        cuenta = dialog.combo.currentData() or None
+        if QMessageBox.question(parent or self, "Confirmar clasificación local",
+                f"{'Asignar la cuenta ' + cuenta if cuenta else 'Quitar la cuenta'} en {len(indices)} comprobante(s). "
+                "Se reemplazará la clasificación anterior. ¿Continuar?") != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            result = self.api.asignar_cuenta(self.empresa_id, self.consulta.libro, self.consulta.periodo,
+                [documento_desde_identidad(self._identidades[i]) for i in indices], cuenta)
+            self._aplicar_cuentas(result)
+        except (SunatApiError, ValueError) as exc:
+            self._cargar_cuentas()
+            QMessageBox.warning(parent or self, "Clasificación contable", str(exc))
+            return False
+        self.message.setText(f"Clasificación guardada en MySQL para {len(indices)} comprobante(s). Sin cambios en SUNAT.")
+        return True
+
+    def _resumen(self):
+        c = self.consulta
+        texto = [c.aviso] if c.aviso else []
+        if c.documentos is not None:
+            observados = sum(bool(d["observaciones"]) for d in c.documentos)
+            texto.append(f"{len(c.documentos)} comprobantes · {observados} con observaciones de revisión.")
+            for moneda, g in resumen_totales(c):
+                def importe(i):
+                    return f"{g[i]:,.2f}" if g[i+3] < g[0] else "no informado"
+                texto.append(f"{moneda}: {g[0]} · Base {importe(1)} · IGV {importe(2)} · Total {importe(3)}"
+                             + (f" · Sin base/IGV/total: {g[4]}/{g[5]}/{g[6]}" if any(g[4:]) else ""))
+            if self.api is not None:
+                if self._cuentas_cargadas:
+                    clasificados = sum(bool(d["cuenta_contable"]) for d in c.documentos)
+                    ambiguos = sum(k is None for k in self._identidades)
+                    texto.append(f"Cuenta principal: {clasificados} clasificados · {len(c.documentos)-clasificados} sin cuenta"
+                                 + (f" · {ambiguos} identidades no asignables" if ambiguos else "")
+                                 + ". Clasificación local; no es un asiento.")
+                else:
+                    texto.append("Clasificación en MySQL todavía no consultada.")
+            else:
+                texto.append("Cuenta contable: completar en Excel; no se guarda en MySQL.")
+            texto.append("Importes de origen, sin conversión.")
+        self.summary.setText("\n".join(texto))
+
+    def _cambiar_vista(self, *_):
+        self._page = 0
+        self._render()
+
+    def _cambiar_pagina(self, delta):
+        self._page = max(0, self._page + delta)
+        self._render()
+
+    def _vista(self):
+        indice = self.selector.currentData()
+        if indice == -1:
+            return ENCABEZADOS, self.consulta.documentos, True
+        archivo = self.consulta.archivos[indice]
+        n = max((len(f) for f in archivo.filas), default=1)
+        return tuple(f"Campo {i}" for i in range(1, n+1)), archivo.filas, False
+
+    def _render(self):
+        # El selector puede emitir señales durante la construcción. La vista se
+        # actualiza solo después de crear todos los controles.
+        if not hasattr(self, "table") or not hasattr(self, "page_label"):
+            return
+        headers, filas, normalizado = self._vista()
+        inicio = self._page * POR_PAGINA
+        pagina = filas[inicio:inicio+POR_PAGINA]
+        self.table.clearSelection()
+        self.table.clear()
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(list(headers))
+        self.table.setRowCount(len(pagina))
+        for j, fila in enumerate(pagina):
+            valores = ((" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS) if normalizado else fila
+            for i, valor in enumerate(valores):
+                item = QTableWidgetItem("" if valor is None else str(valor))
+                self.table.setItem(j, i, item)
+        if normalizado:
+            for j, width in enumerate((205, 120, 70, 80, 100, 100, 80, 145, 260, 90, 125, 110, 145, 145, 360)):
+                self.table.setColumnWidth(j, width)
+        else:
+            for j in range(len(headers)):
+                self.table.setColumnWidth(j, 135)
+        self.page_label.setText(f"{inicio+1}–{inicio+len(pagina)} de {len(filas)}" if filas else "0 filas")
+        self.previous.setVisible(len(filas) > POR_PAGINA)
+        self.next.setVisible(len(filas) > POR_PAGINA)
+        self.previous.setEnabled(self._page > 0)
+        self.next.setEnabled(inicio + POR_PAGINA < len(filas))
+        if normalizado:
+            # La cuenta se ve junto a la identidad sin desplazamiento horizontal.
+            header = self.table.horizontalHeader()
+            header.moveSection(header.visualIndex(CAMPOS.index("cuenta_contable")), 5)
+        else:
+            header = self.table.horizontalHeader()
+            for logical in range(len(headers)):
+                header.moveSection(header.visualIndex(logical), logical)
+        self._habilitar_asignacion()
+
+    def _detalle(self, item):
+        headers, filas, normalizado = self._vista()
+        index = self._page * POR_PAGINA + item.row()
+        fila = filas[index]
+        valores = [(" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS] if normalizado else fila
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Detalle de comprobante" if normalizado else "Detalle de fila TXT")
+        dialog.resize(740, 580)
+        layout = QVBoxLayout(dialog)
+        detalle = QPlainTextEdit()
+        detalle.setReadOnly(True)
+        detalle.setPlainText("\n".join(f"{k}: {v if v is not None and v != '' else '—'}" for k, v in zip(headers, valores)))
+        layout.addWidget(detalle)
+        if normalizado and self.api is not None and self._cuentas_cargadas and self._identidades[index] is not None:
+            if any(c["activa"] and c["imputable"] for c in self._catalogo) or fila["cuenta_contable"]:
+                asignar = QPushButton("Asignar / cambiar cuenta")
+                def cambiar():
+                    if self._asignar([index], dialog):
+                        dialog.accept()
+                asignar.clicked.connect(cambiar)
+                layout.addWidget(asignar)
+        cerrar = QPushButton("Cerrar")
+        cerrar.clicked.connect(dialog.accept)
+        layout.addWidget(cerrar)
+        dialog.exec()
+
+    def _nombre(self):
+        c = self.consulta
+        return f"{c.libro.upper()}_{c.periodo}_" + ("local" if c.origen == "COMPROBANTES LOCALES" else "presentado" if c.origen == "REGISTRO PRESENTADO" else "propuesta")
+
+    def _guardar_txt(self):
+        if self._task or not self.consulta.archivos:
+            return
+        try:
+            if len(self.consulta.archivos) == 1:
+                archivo = self.consulta.archivos[0]
+                path, _ = QFileDialog.getSaveFileName(self, "Guardar TXT original", archivo.nombre, "TXT (*.txt)")
+                if not path:
+                    return
+                Path(path).write_bytes(archivo.contenido)
+            else:
+                folder = QFileDialog.getExistingDirectory(self, "Guardar todos los TXT originales en una carpeta")
+                if not folder:
+                    return
+                guardar_txts(folder, self.consulta.archivos)
+            self.message.setText("TXT guardado(s) sin modificar los bytes originales.")
+        except (OSError, ValueError) as exc:
+            self.message.setText(f"No se guardó el TXT: {exc}")
+
+    def _guardar_zip(self):
+        if self._task or not self.consulta.paquete or not is_zipfile(BytesIO(self.consulta.paquete)):
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar descarga ZIP", self._nombre()+".zip", "ZIP (*.zip)")
+        if path:
+            try:
+                Path(path).write_bytes(self.consulta.paquete)
+                self.message.setText("ZIP guardado. Si la descarga contenía varias partes, se conservaron dentro de un ZIP agrupador.")
+            except OSError:
+                self.message.setText("No se pudo guardar el ZIP.")
+
+    def _excel(self):
+        if self._task:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar consulta SIRE", self._nombre()+".xlsx", "Excel (*.xlsx)")
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        self._task = _ExportTask(path, self.consulta)
+        self._task.signals.terminado.connect(self._excel_terminado)
+        self.message.setText("Generando Excel de todos los comprobantes, no solo de la página visible...")
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.import_button):
+            button.setEnabled(False)
+        QThreadPool.globalInstance().start(self._task)
+
+    @Slot(str)
+    def _excel_terminado(self, error):
+        self._task = None
+        self.message.setText(f"No se pudo exportar: {error}" if error else "Excel guardado. No se modificaron MySQL ni SUNAT.")
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.import_button):
+            button.setEnabled(True)
+        self._habilitar_asignacion()
+
+    def reject(self):
+        if not self._task:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self._task:
+            event.ignore()
+        else:
+            super().closeEvent(event)

@@ -1,7 +1,11 @@
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -17,6 +21,9 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
+from desktop.app.services.credential_file import (
+    Credentials, CredentialFileError, find_credentials, update_credentials,
+)
 
 from desktop.app.services.sunat_api_client import (
     SunatApiClient,
@@ -24,15 +31,7 @@ from desktop.app.services.sunat_api_client import (
 )
 
 
-# Identidad visual inspirada en translate/ui.py.
-APP_BG = "#0f1216"
-CARD_BG = "#151a20"
-CARD_BG_SOFT = "#181e25"
-BORDER = "#2a323c"
-TEXT = "#f0f2f5"
-MUTED = "#8f9baa"
-MUTED_DARK = "#687584"
-BLUE = "#4da6ff"
+from desktop.app.ui.theme import ACCENT
 
 
 class SunatConfigView(QWidget):
@@ -45,6 +44,8 @@ class SunatConfigView(QWidget):
         self.api = api_client or SunatApiClient()
         self._has_sunat_config = False
         self._config_activa = False
+        self._configuration_loaded = False
+        self._credentials_file = None
         self.setWindowTitle("Syscontable v1.0 - Conexión SUNAT")
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
@@ -59,113 +60,9 @@ class SunatConfigView(QWidget):
         else:
             self.resize(820, 700)
             self.setMinimumSize(560, 420)
-        self._apply_theme()
         self._build_ui()
 
         self._load_companies()
-
-    def _apply_theme(self):
-        self.setStyleSheet(
-            f"""
-            QWidget {{
-                background-color: {APP_BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 10pt;
-            }}
-            QFrame#card, QGroupBox {{
-                background-color: {CARD_BG};
-                border: 1px solid {BORDER};
-                border-radius: 12px;
-            }}
-            QGroupBox {{
-                margin-top: 12px;
-                padding: 16px 12px 12px 12px;
-                font-weight: 700;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 14px;
-                padding: 0 6px;
-                color: {TEXT};
-            }}
-            QLabel#pageTitle {{
-                font-size: 20px;
-                font-weight: 750;
-                color: {TEXT};
-                background: transparent;
-            }}
-            QLabel#subtitle, QLabel#muted {{
-                color: {MUTED};
-                background: transparent;
-            }}
-            QLabel#statusTitle {{
-                font-size: 13px;
-                font-weight: 700;
-                background: transparent;
-            }}
-            QLineEdit, QComboBox {{
-                background-color: {CARD_BG_SOFT};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 9px 10px;
-                min-height: 20px;
-                selection-background-color: {BLUE};
-            }}
-            QLineEdit:focus, QComboBox:focus {{
-                border: 1px solid {BLUE};
-            }}
-            QComboBox::drop-down {{
-                border: none;
-                width: 26px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {CARD_BG};
-                color: {TEXT};
-                selection-background-color: #263d54;
-                border: 1px solid {BORDER};
-            }}
-            QPushButton {{
-                background-color: rgba(255,255,255,15);
-                color: {TEXT};
-                border-radius: 16px;
-                padding: 9px 16px;
-                border: 1px solid rgba(255,255,255,25);
-                font-weight: 650;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(255,255,255,25);
-            }}
-            QPushButton:disabled {{
-                color: {MUTED_DARK};
-                background-color: #1b2026;
-                border-color: {BORDER};
-            }}
-            QPushButton#primaryButton {{
-                background-color: {BLUE};
-                color: white;
-                border: none;
-                font-weight: 750;
-            }}
-            QPushButton#primaryButton:hover {{
-                background-color: #69b4ff;
-            }}
-            QPushButton#primaryButton:disabled {{
-                background-color: #26313c;
-                color: #6f7b88;
-            }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 7px;
-                margin: 4px 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: rgba(255,255,255,45);
-                border-radius: 3px;
-                min-height: 25px;
-            }}
-            """
-        )
 
     def _build_ui(self):
         outer_layout = QVBoxLayout(self)
@@ -204,7 +101,7 @@ class SunatConfigView(QWidget):
         header.addStretch()
         self.header_badge = QLabel("●  SERVICIOS SUNAT")
         self.header_badge.setStyleSheet(
-            f"color: {BLUE}; font-size: 9pt; font-weight: 750;"
+            f"color: {ACCENT}; font-size: 9pt; font-weight: 750;"
         )
         header.addWidget(self.header_badge, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(header)
@@ -251,6 +148,16 @@ class SunatConfigView(QWidget):
         self.environment_combo = QComboBox()
         self.environment_combo.addItem("Producción (API oficial SUNAT)", "produccion")
         credentials_form.addRow("Ambiente:", self.environment_combo)
+        file_row = QHBoxLayout()
+        self.load_credentials_button = QPushButton("Cargar credenciales")
+        self.load_credentials_button.clicked.connect(self._load_credentials_from_file)
+        file_row.addWidget(self.load_credentials_button)
+        self.update_credentials_check = QCheckBox("Actualizar archivo al conectar")
+        self.update_credentials_check.setToolTip(
+            "Solo tras autenticación exitosa. El archivo contiene credenciales sin cifrar.")
+        file_row.addWidget(self.update_credentials_check)
+        file_row.addStretch()
+        credentials_form.addRow(file_row)
         root.addWidget(credentials_group)
 
         buttons = QHBoxLayout()
@@ -266,6 +173,7 @@ class SunatConfigView(QWidget):
 
         self.status_label = QLabel("Conecta con el backend para comenzar.")
         self.status_label.setObjectName("muted")
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
         root.addStretch()
@@ -300,6 +208,8 @@ class SunatConfigView(QWidget):
         for company in companies:
             label = f"{company['ruc']}  ·  {company['razon_social']}"
             self.company_combo.addItem(label, company["id"])
+            self.company_combo.setItemData(self.company_combo.count() - 1, str(company["ruc"]),
+                                           Qt.ItemDataRole.UserRole + 1)
         self.company_combo.setCurrentIndex(
             max(0, self.company_combo.findData(previous)) if companies else -1
         )
@@ -322,6 +232,8 @@ class SunatConfigView(QWidget):
             or not self.client_id_input.isReadOnly()))
         self.test_button.setEnabled(empresa and self._has_sunat_config
             and self._config_activa and bool(self.client_id_input.text().strip()))
+        self.load_credentials_button.setEnabled(empresa and self._configuration_loaded)
+        self.update_credentials_check.setEnabled(empresa and self._configuration_loaded)
 
     def _clear_credentials(self):
         self.client_secret_input.clear()
@@ -346,6 +258,8 @@ class SunatConfigView(QWidget):
             self.client_secret_input.setFocus()
 
     def _on_company_changed(self, _index: int):
+        self._configuration_loaded = False
+        self.update_credentials_check.setChecked(False)
         self.client_id_input.clear()
         self.client_id_input.setReadOnly(False)
         self._clear_credentials()
@@ -368,10 +282,59 @@ class SunatConfigView(QWidget):
             self.test_button.setEnabled(False)
             return
 
+        self._configuration_loaded = True
+        self._update_connection_buttons()
         if config is None:
             self.status_label.setText("Empresa sin configuración SUNAT. Completa Client ID y Client Secret y guarda.")
         else:
             self._apply_configuration(config)
+
+    def _selected_ruc(self):
+        return self.company_combo.currentData(Qt.ItemDataRole.UserRole + 1) or ""
+
+    def _choose_credentials_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Seleccionar archivo local de credenciales",
+            str(self._credentials_file) if self._credentials_file else str(Path.home()),
+            "Archivo de credenciales (*.txt *.tsv);;Todos los archivos (*)")
+        return Path(path) if path else None
+
+    def _load_credentials_from_file(self):
+        if not self._configuration_loaded or self._selected_empresa_id() is None:
+            return
+        path = self._choose_credentials_file()
+        if path is None:
+            return
+        self._clear_credentials()
+        self.update_credentials_check.setChecked(False)
+        # Un archivo rechazado no debe quedar seleccionado para posteriores escrituras.
+        self._credentials_file = None
+        try:
+            item = find_credentials(path, self._selected_ruc())
+        except CredentialFileError as error:
+            self.status_label.setText(str(error))
+            QMessageBox.warning(self, "Cargar credenciales", str(error))
+            return
+        self._credentials_file = path
+        if item is None:
+            self.status_label.setText(
+                "No hay credenciales para este RUC en el archivo. Ingresa los datos manualmente "
+                "y marca Actualizar archivo al conectar para incorporarlos después de autenticar.")
+            return
+        client_id = self.client_id_input.text().strip()
+        if client_id and client_id.lower() != item.client_id.lower():
+            self.status_label.setText("El Client ID del archivo no coincide con el de la empresa. No se cargaron los secretos.")
+            return
+        if not client_id and not self.client_id_input.isReadOnly():
+            self.client_id_input.setText(item.client_id)
+        self.client_secret_input.setText(item.client_secret)
+        self.usuario_sol_input.setText(item.usuario_sol)
+        self.clave_sol_input.setText(item.clave_sol)
+        self.status_label.setText(
+            "Credenciales cargadas para la empresa seleccionada. "
+            + ("Guarda la configuración antes de conectar." if not self._has_sunat_config or not self._config_activa
+               else "Pulsa Conectar SUNAT."))
+        self._update_connection_buttons()
 
     def _save_configuration(self):
         empresa_id = self._selected_empresa_id()
@@ -407,6 +370,9 @@ class SunatConfigView(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
+        pending = None
+        if self.update_credentials_check.isChecked() and self.usuario_sol_input.text().strip() and self.clave_sol_input.text().strip():
+            pending = (self.usuario_sol_input.text(), self.clave_sol_input.text(), values["client_secret"])
         values["ambiente"] = self.environment_combo.currentData()
         self.save_button.setEnabled(False)
         self.status_label.setText("Guardando configuración SUNAT...")
@@ -420,6 +386,10 @@ class SunatConfigView(QWidget):
             self._update_connection_buttons()
 
         self._apply_configuration(config)
+        if pending is not None and self.client_id_input.text().lower() == values["client_id"].lower():
+            self.usuario_sol_input.setText(pending[0])
+            self.clave_sol_input.setText(pending[1])
+            self.client_secret_input.setText(pending[2])
         message = (
             "La configuración SUNAT se actualizó correctamente."
             if was_existing
@@ -466,11 +436,39 @@ class SunatConfigView(QWidget):
             )
             return
 
+        file_update = None
+        if self.update_credentials_check.isChecked():
+            path = self._credentials_file or self._choose_credentials_file()
+            if path is None:
+                self.status_label.setText("No se seleccionó el archivo. Elige un archivo o desmarca la actualización.")
+                return
+            try:
+                # Validate the existing file before any attempt to change it.
+                find_credentials(path, self._selected_ruc())
+                item = Credentials(self._selected_ruc(), usuario_sol, clave_sol, client_id, client_secret)
+            except CredentialFileError as error:
+                self.status_label.setText(str(error))
+                QMessageBox.warning(self, "Actualizar archivo de credenciales", str(error))
+                return
+            self._credentials_file = path
+            answer = QMessageBox.question(
+                self, "Actualizar archivo de credenciales",
+                f"Si SUNAT autentica correctamente, se guardarán los datos de esta empresa en:\n{path}\n\n"
+                "El archivo contiene credenciales en texto sin cifrar. Guárdalo en una carpeta privada.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            file_update = (path, item)
+
         self.test_button.setEnabled(False)
         self.save_button.setEnabled(False)
+        self.load_credentials_button.setEnabled(False)
+        self.update_credentials_check.setEnabled(False)
         self.status_label.setText("Validando credenciales y conectando con SUNAT...")
         try:
-            # Client ID se recupera del backend. Las tres credenciales se ingresan en cada conexión.
+            # Las tres credenciales se ingresan manualmente o desde el archivo local.
             result = self.api.probar_conexion(
                 empresa_id,
                 "sire",
@@ -491,6 +489,17 @@ class SunatConfigView(QWidget):
         finally:
             self._update_connection_buttons()
 
+        if file_update is not None:
+            try:
+                changed = update_credentials(*file_update)
+            except CredentialFileError as error:
+                QMessageBox.warning(self, "SUNAT conectado",
+                                    f"La autenticación fue exitosa, pero no se actualizó el archivo local. {error}")
+            else:
+                if changed:
+                    QMessageBox.information(self, "Credenciales actualizadas",
+                                            "SUNAT autenticó correctamente. Se actualizó únicamente la empresa seleccionada.")
+        self.update_credentials_check.setChecked(False)
         self.status_label.setText(
             f"SUNAT autenticó correctamente el servicio {result['servicio']} "
             f"en ambiente {result['ambiente']}."

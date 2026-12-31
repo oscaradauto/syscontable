@@ -21,6 +21,7 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_recycle=3600,
     echo=settings.APP_DEBUG,
+    hide_parameters=True,
 )
 
 SessionLocal = sessionmaker(

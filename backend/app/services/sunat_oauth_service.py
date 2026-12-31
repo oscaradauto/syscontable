@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import hashlib
 import logging
 import re
 from threading import Lock
@@ -9,9 +10,10 @@ from uuid import UUID
 import requests
 from sqlalchemy.orm import Session
 
-from backend.app.core.secret_encryption import decrypt_secret
+from backend.app.core.secret_encryption import decrypt_secret, encrypt_secret
 from backend.app.models.empresa import Empresa
 from backend.app.models.empresa_sunat import EmpresaSunat
+from backend.app.models.empresa_sunat_cpe import EmpresaSunatCpe
 from backend.app.repositories.empresa_sunat_repository import (
     EmpresaSunatRepository,
 )
@@ -85,8 +87,16 @@ class SunatOAuthService:
         if token_config is None:
             raise ValueError("El servicio SUNAT solicitado no está soportado.")
 
-        empresa, config = self._obtener_empresa_y_configuracion(empresa_id)
-        cache_key = (empresa_id, servicio, config.client_id)
+        if servicio == "consulta_cpe":
+            empresa = self._obtener_empresa_activa(empresa_id)
+            config = self.db.get(EmpresaSunatCpe, empresa_id)
+            if config is None or not config.client_id or not config.client_secret_cifrado:
+                raise ValueError("Configura primero las credenciales específicas de Consulta CPE.")
+            # Distinta huella incluso al rotar solo el secreto del mismo Client ID.
+            cache_key = self._cpe_cache_key(config)
+        else:
+            empresa, config = self._obtener_empresa_y_configuracion(empresa_id)
+            cache_key = (empresa_id, servicio, config.client_id)
         if not force_refresh:
             cached = self._get_cached_token(cache_key)
             if cached is not None:
@@ -115,6 +125,7 @@ class SunatOAuthService:
                 client_secret,
                 payload.get("username", ""),
                 payload.get("password", ""),
+                config.client_id if servicio == "consulta_cpe" else "",
             ),
         )
 
@@ -126,6 +137,53 @@ class SunatOAuthService:
             )
         return token
 
+    @staticmethod
+    def _cpe_cache_key(config: EmpresaSunatCpe) -> tuple[int, str, str]:
+        fingerprint = hashlib.sha256(config.client_secret_cifrado.encode("utf-8")).hexdigest()
+        return config.empresa_id, "consulta_cpe", f"{config.client_id}:{fingerprint}"
+
+    def obtener_configuracion_cpe(self, empresa_id: int) -> EmpresaSunatCpe | None:
+        self._obtener_empresa_activa(empresa_id)
+        return self.db.get(EmpresaSunatCpe, empresa_id)
+
+    def configurar_cpe(self, empresa_id: int, client_id: str, client_secret: str) -> EmpresaSunatCpe:
+        """Valida primero con SUNAT y persiste solamente el secreto cifrado de CPE."""
+        empresa = self._obtener_empresa_activa(empresa_id)
+        config = self.db.get(EmpresaSunatCpe, empresa_id)
+        payload = self._crear_payload(
+            empresa, "consulta_cpe", client_id, client_secret, None, None
+        )
+        # Si la clave local es inválida no llamar a SUNAT ni cambiar datos.
+        cifrado = encrypt_secret(client_secret)
+        token = self._solicitar_token(
+            "consulta_cpe", client_id, payload, (client_secret, client_id)
+        )
+        if config is None:
+            config = EmpresaSunatCpe(empresa_id=empresa_id)
+        config.client_id = client_id
+        config.client_secret_cifrado = cifrado
+        cache_key = self._cpe_cache_key(config)
+        try:
+            self.db.add(config)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        # Invalidar solo CPE. Nunca tocar las credenciales o los tokens SIRE/GRE.
+        with _TOKEN_CACHE_LOCK:
+            for key in tuple(_TOKEN_CACHE):
+                if key[:2] == (empresa_id, "consulta_cpe"):
+                    _TOKEN_CACHE.pop(key, None)
+            _TOKEN_CACHE[cache_key] = CachedToken(
+                token=token, expires_at=monotonic() + max(1, token.expires_in - _CACHE_SAFETY_SECONDS),
+            )
+        return config
+
+    @staticmethod
+    def _validar_servicio_sol(servicio):
+        if servicio not in ("sire", "gre"):
+            raise ValueError("Para Consulta CPE usa su configuración independiente.")
+
     def probar_credenciales(
         self,
         empresa_id: int,
@@ -134,7 +192,8 @@ class SunatOAuthService:
         clave_sol: str,
         client_secret: str,
     ) -> SunatToken:
-        """Prueba las tres credenciales ingresadas sin descifrar secretos anteriores."""
+        """Prueba las tres credenciales SOL sin descifrar secretos anteriores."""
+        self._validar_servicio_sol(servicio)
         token_config = TOKEN_CONFIG.get(servicio)
         if token_config is None:
             raise ValueError("El servicio SUNAT solicitado no está soportado.")
@@ -163,15 +222,18 @@ class SunatOAuthService:
             ),
         )
 
-    def _obtener_empresa_y_configuracion(
-        self, empresa_id: int, *, require_saved_secret: bool = True
-    ) -> tuple[Empresa, EmpresaSunat]:
+    def _obtener_empresa_activa(self, empresa_id: int) -> Empresa:
         empresa = self.db.get(Empresa, empresa_id)
         if empresa is None:
             raise LookupError("No se encontró la empresa solicitada.")
         if not empresa.activo:
             raise ValueError("La empresa está inactiva.")
+        return empresa
 
+    def _obtener_empresa_y_configuracion(
+        self, empresa_id: int, *, require_saved_secret: bool = True
+    ) -> tuple[Empresa, EmpresaSunat]:
+        empresa = self._obtener_empresa_activa(empresa_id)
         config: EmpresaSunat | None = self.repository.get_by_empresa_id(
             empresa_id
         )
@@ -248,23 +310,7 @@ class SunatOAuthService:
             f"{SUNAT_TOKEN_URL}/{token_config['path']}/"
             f"{client_id}/oauth2/token/"
         )
-        # Diagnóstico temporal: nunca registrar credenciales SOL, secretos ni tokens.
-        username = payload.get("username")
-        logger.warning(
-            "SUNAT OAuth request: servicio=%s, endpoint=%s, client_id=%s, "
-            "grant_type=%s, scope=%s, username_presente=%s, "
-            "username_longitud=%s, username_sin_espacios=%s, campos=%s",
-            servicio,
-            token_url,
-            client_id,
-            payload.get("grant_type"),
-            payload.get("scope"),
-            username is not None,
-            len(username) if username is not None else 0,
-            not any(character.isspace() for character in username)
-            if username is not None else True,
-            ",".join(sorted(payload.keys())),
-        )
+        logger.debug("SUNAT OAuth request: servicio=%s", servicio)
         try:
             response = requests.post(
                 token_url,
@@ -274,6 +320,7 @@ class SunatOAuthService:
                     "Accept": "application/json",
                 },
                 timeout=(5, 20),
+                allow_redirects=False,
             )
         except requests.RequestException as error:
             raise SunatOAuthError(
@@ -291,7 +338,7 @@ class SunatOAuthService:
             )
             if response.status_code in (400, 401, 403):
                 message = SunatOAuthService._mensaje_error_oauth(
-                    response, secrets_to_redact
+                    response, secrets_to_redact, servicio
                 )
                 status_code = 401
             else:
@@ -309,6 +356,14 @@ class SunatOAuthService:
             token_type = data.get("token_type", "Bearer")
             if not access_token or expires_in <= 0:
                 raise ValueError("Respuesta OAuth incompleta.")
+            # El manual de consulta integrada muestra token_type="JWT".
+            # La cabecera para validar comprobantes sigue siendo Bearer.
+            if servicio == "consulta_cpe" and (
+                not isinstance(access_token, str) or not access_token.strip()
+                or not isinstance(token_type, str)
+                or token_type.lower() not in ("bearer", "jwt")
+            ):
+                raise ValueError("Respuesta OAuth CPE inválida.")
         except (ValueError, TypeError, KeyError) as error:
             raise SunatOAuthError(
                 "SUNAT respondió correctamente, pero el formato del token "
@@ -326,6 +381,7 @@ class SunatOAuthService:
     def _mensaje_error_oauth(
         response: requests.Response,
         secrets_to_redact: tuple[str, ...],
+        servicio: SunatServiceName = "sire",
     ) -> str:
         try:
             data = response.json()
@@ -338,6 +394,15 @@ class SunatOAuthService:
             if isinstance(data, dict) else None
         )
 
+        if servicio == "consulta_cpe":
+            # No propagar detalles arbitrarios de la autenticación de una aplicación.
+            description = None
+            if error_code not in (
+                "invalid_client", "unauthorized_client", "invalid_grant", "invalid_scope",
+                "invalid_request", "unsupported_grant_type", "access_denied",
+            ):
+                error_code = None
+
         if isinstance(description, str):
             for secret in secrets_to_redact:
                 if secret:
@@ -349,9 +414,11 @@ class SunatOAuthService:
             )[:240]
 
         details = []
-        if isinstance(error_code, str) and re.fullmatch(
+        if (isinstance(error_code, str)
+                and not any(secret and secret in error_code for secret in secrets_to_redact)
+                and re.fullmatch(
             r"[A-Za-z0-9_.-]{1,80}", error_code
-        ):
+        )):
             details.append(f"código: {error_code}")
         if description:
             details.append(f"detalle: {description}")
@@ -361,6 +428,9 @@ class SunatOAuthService:
             "Client Secret, las credenciales SOL y los permisos de la "
             "aplicación para el servicio solicitado."
         )
+        if servicio == "consulta_cpe":
+            message = ("SUNAT rechazó la autenticación CPE. Verifica el Client ID y Client Secret "
+                       "generados para Consulta Integrada de Validez de Comprobantes.")
         if details:
             message = f"{message} ({'; '.join(details)})."
         return message

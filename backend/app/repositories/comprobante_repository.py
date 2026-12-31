@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.models.comprobante import Comprobante
+from backend.app.models.libro_diario import AsientoContable
 
 
 class ComprobanteRepository:
@@ -12,12 +13,19 @@ class ComprobanteRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_by_id(self, empresa_id: int, comprobante_id: int) -> Comprobante | None:
+    def get_by_id(self, empresa_id: int, comprobante_id: int, *, bloquear=False) -> Comprobante | None:
         statement = select(Comprobante).where(
             Comprobante.empresa_id == empresa_id,
             Comprobante.id == comprobante_id,
         )
-        return self.db.scalar(statement)
+        return self.db.scalar(statement.with_for_update() if bloquear else statement)
+
+    def tiene_asiento(self, empresa_id: int, comprobante_id: int) -> bool:
+        q = select(AsientoContable.id).where(
+            AsientoContable.empresa_id == empresa_id,
+            AsientoContable.comprobante_id == comprobante_id,
+        ).with_for_update()
+        return self.db.scalar(q) is not None
 
     def get_all(
         self,

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_api_client import LocalTestClient
 from backend.app.core.database import get_db
 
 from backend.app.main import app
@@ -33,7 +33,7 @@ class ComprobantesRoutesTests(unittest.TestCase):
     def test_confirmacion_recibe_filas_autorizadas_en_formulario(self):
         app.dependency_overrides[get_db] = lambda: Mock()
         try:
-            with TestClient(app) as client, patch(
+            with LocalTestClient(app) as client, patch(
                 "backend.app.api.routes.comprobantes.ComprobanteImportService"
             ) as service:
                 service.return_value.confirmar.return_value = {"importados": 1, "filas_importadas": [3]}

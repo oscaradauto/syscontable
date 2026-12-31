@@ -1,34 +1,29 @@
-from PySide6.QtCore import Qt
+from html import escape
+
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QComboBox,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QStackedWidget,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
+from desktop.app.services.sunat_api_client import SunatApiClient
+from desktop.app.views.cpe_view import CpeView
 from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
 from desktop.app.views.sire_periodos_view import SirePeriodosView
+from desktop.app.views.plan_contable_view import PlanContableView
+from desktop.app.views.libro_diario_view import LibroDiarioView
+from desktop.app.views.informes_contables_view import InformesContablesView
+from desktop.app.views.cartera_view import CarteraView
 from desktop.app.version import VERSION
-
-
-APP_BG = "#0f1216"
-SIDEBAR_BG = "#12171d"
-CARD_BG = "#171e26"
-CARD_SOFT = "#1c2530"
-BORDER = "#2b3744"
-TEXT = "#edf2f7"
-MUTED = "#94a3b3"
-BLUE = "#4da6ff"
-GREEN = "#38c995"
+from desktop.app.ui.theme import sidebar_menu_icon
 
 
 class SunatWorkspaceView(QWidget):
@@ -47,57 +42,18 @@ class SunatWorkspaceView(QWidget):
         self.empresa_id = empresa_id
         self.empresa_label = empresa_label
         self.on_logout = on_logout
-        self._apply_theme()
         self._build_ui()
         self._show_page(0)
-
-    def _apply_theme(self):
-        self.setStyleSheet(f"""
-            QWidget {{
-                background: {APP_BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 10pt;
-            }}
-            QFrame#sidebar {{ background: {SIDEBAR_BG}; border-right: 1px solid {BORDER}; }}
-            QFrame#topbar {{ background: {CARD_BG}; border-bottom: 1px solid {BORDER}; }}
-            QFrame#panel {{ background: {CARD_BG}; border: 1px solid {BORDER}; border-radius: 12px; }}
-            QLabel#brand {{ font-size: 18px; font-weight: 800; color: {TEXT}; }}
-            QLabel#pageTitle {{ font-size: 22px; font-weight: 750; color: {TEXT}; }}
-            QLabel#subtitle, QLabel#muted {{ color: {MUTED}; }}
-            QLabel#connected {{ color: {GREEN}; font-weight: 700; }}
-            QPushButton {{
-                background: {CARD_SOFT}; color: {TEXT}; border: 1px solid {BORDER};
-                border-radius: 8px; padding: 10px 12px; text-align: left;
-            }}
-            QPushButton:hover {{ background: #263544; border-color: #40566b; }}
-            QPushButton#navActive {{ background: #20364a; border: 1px solid {BLUE}; color: white; }}
-            QPushButton#primary {{ background: {BLUE}; border: none; color: white; font-weight: 750; }}
-            QPushButton#primary:hover {{ background: #69b4ff; }}
-            QLineEdit, QComboBox {{
-                background: {CARD_SOFT}; border: 1px solid {BORDER}; border-radius: 8px;
-                padding: 9px 10px; min-height: 20px;
-            }}
-            QLineEdit:focus, QComboBox:focus {{ border: 1px solid {BLUE}; }}
-            QTableWidget {{
-                background: {CARD_SOFT}; alternate-background-color: #202a35;
-                gridline-color: {BORDER}; border: 1px solid {BORDER}; border-radius: 8px;
-            }}
-            QHeaderView::section {{
-                background: {CARD_BG}; color: {MUTED}; padding: 8px;
-                border: none; border-bottom: 1px solid {BORDER}; font-weight: 700;
-            }}
-        """)
 
     def _build_ui(self):
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        sidebar = QFrame()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(218)
-        side = QVBoxLayout(sidebar)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(218)
+        side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(14, 22, 14, 16)
         side.setSpacing(9)
 
@@ -111,9 +67,13 @@ class SunatWorkspaceView(QWidget):
             ("⌂   Resumen", 0),
             ("▦   SIRE · RVIE / RCE", 1),
             ("▤   Consulta de CPE", 2),
-            ("⇢   Guías de remisión", 3),
-            ("▤   Comprobantes", 4),
-            ("↻   Actualizar sistema", 5),
+            ("▤   Comprobantes", 3),
+            ("▤   Plan contable", 4),
+            ("▤   Libro Diario", 5),
+            ("▤   Informes contables", 6),
+            ("▤   Cuentas por cobrar", 7),
+            ("▤   Cuentas por pagar", 8),
+            ("↻   Actualizar sistema", 9),
         ]
         for label, index in entries:
             button = QPushButton(label)
@@ -134,11 +94,31 @@ class SunatWorkspaceView(QWidget):
         topbar = QFrame()
         topbar.setObjectName("topbar")
         top = QHBoxLayout(topbar)
-        top.setContentsMargins(22, 12, 22, 12)
+        top.setContentsMargins(10, 7, 22, 7)
+        top.setSpacing(12)
+        # El botón vive fuera del panel lateral: nunca desaparece al ocultarlo.
+        self.sidebar_toggle = QPushButton()
+        self.sidebar_toggle.setObjectName("sidebarToggle")
+        self.sidebar_toggle.setIcon(sidebar_menu_icon())
+        self.sidebar_toggle.setIconSize(QSize(20, 20))
+        self.sidebar_toggle.setFixedSize(34, 32)
+        self.sidebar_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_toggle.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.sidebar_toggle.setCheckable(True)
+        self.sidebar_toggle.setChecked(True)
+        self.sidebar_toggle.setAccessibleDescription("Muestra u oculta el menú sin cambiar la pantalla actual.")
+        self.sidebar_toggle.toggled.connect(self._set_sidebar_visible)
+        top.addWidget(self.sidebar_toggle)
+        self.sidebar_toggle.setToolTip("Ocultar menú lateral")
+        self.sidebar_toggle.setAccessibleName("Ocultar menú lateral")
+
         company = QLabel(self.empresa_label)
-        company.setStyleSheet("font-weight: 700;")
-        top.addWidget(company)
-        top.addStretch()
+        company.setObjectName("companyName")
+        company.setTextFormat(Qt.TextFormat.PlainText)
+        company.setToolTip(f"<p>{escape(self.empresa_label)}</p>")
+        company.setMinimumWidth(0)
+        company.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(company, 1)
         connected = QLabel(f"●  SIRE AUTENTICADO  ·  v{VERSION}")
         connected.setObjectName("connected")
         top.addWidget(connected)
@@ -149,19 +129,41 @@ class SunatWorkspaceView(QWidget):
         self.sire_view = SirePeriodosView(self.empresa_id, self.api)
         self.sire_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.sire_view)
-        self.pages.addWidget(self._build_cpe_page())
-        self.pages.addWidget(self._build_gre_page())
+        self.cpe_view = CpeView(self.empresa_id, self.api)
+        self.cpe_view.busy_changed.connect(self._operation_busy_changed)
+        self.pages.addWidget(self.cpe_view)
         self.comprobantes_view = ComprobanteImportView(
             self.empresa_id, self.empresa_label, api_client=self.api
         )
         self.comprobantes_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.comprobantes_view)
+        self.plan_contable_view = PlanContableView(self.empresa_id, self.api)
+        self.pages.addWidget(self.plan_contable_view)
+        self.libro_diario_view = LibroDiarioView(self.empresa_id, self.api)
+        self.libro_diario_view.busy_changed.connect(self._operation_busy_changed)
+        self.pages.addWidget(self.libro_diario_view)
+        self.informes_view = InformesContablesView(self.empresa_id, self.api)
+        self.informes_view.busy_changed.connect(self._operation_busy_changed)
+        self.pages.addWidget(self.informes_view)
+        self.cobrar_view = CarteraView(self.empresa_id,self.api,"VENTA")
+        self.pagar_view = CarteraView(self.empresa_id,self.api,"COMPRA")
+        for vista in (self.cobrar_view,self.pagar_view):
+            vista.busy_changed.connect(self._operation_busy_changed)
+            self.pages.addWidget(vista)
         self.update_view = UpdateView()
+        self.update_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.update_view)
         main.addWidget(self.pages, 1)
 
-        root.addWidget(sidebar)
+        root.addWidget(self.sidebar)
         root.addLayout(main, 1)
+
+    def _set_sidebar_visible(self, visible: bool):
+        """Cambiar solo la geometría, sin recargar o cambiar el módulo en uso."""
+        self.sidebar.setVisible(visible)
+        action = "Ocultar menú lateral" if visible else "Mostrar menú lateral"
+        self.sidebar_toggle.setToolTip(action)
+        self.sidebar_toggle.setAccessibleName(action)
 
     def _page_shell(self, title: str, subtitle: str):
         page = QWidget()
@@ -212,7 +214,7 @@ class SunatWorkspaceView(QWidget):
         for title, detail in [
             ("SIRE", "Consulta de períodos RVIE y RCE."),
             ("Consulta CPE", "Verificación de validez de comprobantes."),
-            ("GRE", "Guías de remisión electrónica."),
+            ("Comprobantes", "Importación y revisión de compras y ventas."),
         ]:
             panel, panel_layout = self._panel(title, detail)
             modules.addWidget(panel)
@@ -227,130 +229,28 @@ class SunatWorkspaceView(QWidget):
         layout.addStretch()
         return page
 
-    def _build_cpe_page(self):
-        page, layout = self._page_shell(
-            "Consulta de comprobantes electrónicos",
-            "Verifica la validez de una factura, boleta o nota emitida electrónicamente.",
-        )
-        panel, form_area = self._panel(
-            "Datos del comprobante",
-            "La consulta utiliza la autorización independiente de Consulta CPE configurada para esta empresa.",
-        )
-        form = QFormLayout()
-        form.setVerticalSpacing(12)
-        self.cpe_ruc = QLineEdit()
-        self.cpe_ruc.setPlaceholderText("RUC del emisor · 11 dígitos")
-        self.cpe_type = QComboBox()
-        self.cpe_type.addItem("Factura", "01")
-        self.cpe_type.addItem("Boleta", "03")
-        self.cpe_type.addItem("Nota de crédito", "07")
-        self.cpe_type.addItem("Nota de débito", "08")
-        self.cpe_serie = QLineEdit()
-        self.cpe_serie.setPlaceholderText("Ej. F001")
-        self.cpe_number = QLineEdit()
-        self.cpe_number.setPlaceholderText("Número correlativo")
-        self.cpe_date = QLineEdit()
-        self.cpe_date.setPlaceholderText("dd/mm/aaaa")
-        self.cpe_amount = QLineEdit()
-        self.cpe_amount.setPlaceholderText("Importe total (opcional)")
-        form.addRow("RUC emisor:", self.cpe_ruc)
-        form.addRow("Tipo comprobante:", self.cpe_type)
-        form.addRow("Serie:", self.cpe_serie)
-        form.addRow("Número:", self.cpe_number)
-        form.addRow("Fecha emisión:", self.cpe_date)
-        form.addRow("Importe:", self.cpe_amount)
-        form_area.addLayout(form)
-        self.cpe_button = QPushButton("Consultar validez")
-        self.cpe_button.setObjectName("primary")
-        self.cpe_button.clicked.connect(self._consultar_cpe)
-        form_area.addWidget(self.cpe_button)
-        self.cpe_result = QLabel("Completa los datos para consultar el comprobante.")
-        self.cpe_result.setObjectName("muted")
-        self.cpe_result.setWordWrap(True)
-        form_area.addWidget(self.cpe_result)
-        layout.addWidget(panel)
-        layout.addStretch()
-        return page
-
-    def _build_gre_page(self):
-        page, layout = self._page_shell(
-            "Guías de remisión electrónica",
-            "Gestión de guías de remisión remitente y transportista.",
-        )
-        panel, panel_layout = self._panel(
-            "Módulo en desarrollo",
-            "La autenticación GRE está contemplada en la arquitectura, pero todavía "
-            "no se ha completado ni validado el flujo de emisión y consulta. "
-            "Este acceso se habilitará cuando terminemos su integración con SUNAT.",
-        )
-        panel_layout.addWidget(QLabel("Estado: pendiente de implementación"))
-        layout.addWidget(panel)
-        layout.addStretch()
-        return page
-
     def _show_page(self, index: int):
+        if self.pages.widget(index) in (self.informes_view,self.cobrar_view,self.pagar_view) and self.pages.currentIndex() != index:
+            self.pages.widget(index).invalidar()
+        if self.pages.widget(index) is self.libro_diario_view and self.pages.currentIndex() != index:
+            self.libro_diario_view._cambiar_periodo()
         self.pages.setCurrentIndex(index)
         for position, button in enumerate(self.nav_buttons):
             button.setObjectName("navActive" if position == index else "")
             button.style().unpolish(button)
             button.style().polish(button)
 
-    def _consultar_cpe(self):
-        ruc = self.cpe_ruc.text().strip()
-        serie = self.cpe_serie.text().strip().upper()
-        number = self.cpe_number.text().strip()
-        date = self.cpe_date.text().strip()
-        amount = self.cpe_amount.text().strip()
-        if len(ruc) != 11 or not ruc.isdigit():
-            QMessageBox.warning(self, "Dato inválido", "El RUC debe contener 11 dígitos.")
-            return
-        if len(serie) != 4 or not number.isdigit() or int(number) <= 0:
-            QMessageBox.warning(
-                self, "Dato inválido",
-                "La serie debe tener 4 caracteres y el número debe ser mayor que cero.",
-            )
-            return
-        datos = {
-            "numRuc": ruc,
-            "codComp": self.cpe_type.currentData(),
-            "numeroSerie": serie,
-            "numero": int(number),
-            "fechaEmision": date,
-        }
-        if amount:
-            try:
-                datos["monto"] = float(amount.replace(",", "."))
-            except ValueError:
-                QMessageBox.warning(self, "Dato inválido", "El importe no tiene un formato válido.")
-                return
-
-        self.cpe_button.setEnabled(False)
-        self.cpe_result.setText("Consultando la validez del comprobante en SUNAT...")
-        try:
-            result = self.api.consultar_validez_cpe(self.empresa_id, datos)
-        except SunatApiError as error:
-            self.cpe_result.setText(f"No se pudo completar la consulta: {error}")
-            QMessageBox.warning(self, "Consulta CPE", str(error))
-            return
-        finally:
-            self.cpe_button.setEnabled(True)
-        self.cpe_result.setText(
-            "Respuesta recibida de SUNAT:\n"
-            + "\n".join(f"{key}: {value}" for key, value in result.items())
-        )
-
     def _operation_busy_changed(self, busy: bool):
         # No cambiar de sesión ni iniciar otra petición con el mismo cliente
-        # mientras se consulta SIRE o se importa un lote.
+        # mientras se consulta SIRE/CPE o se importa un lote.
         for button in self.nav_buttons:
             button.setEnabled(not busy)
         self.logout_button.setEnabled(not busy)
 
     def _logout(self):
-        if self.comprobantes_view.is_busy or self.sire_view.is_busy:
+        if self.comprobantes_view.is_busy or self.sire_view.is_busy or self.cpe_view.is_busy or self.libro_diario_view.is_busy or self.informes_view.is_busy or self.cobrar_view.is_busy or self.pagar_view.is_busy:
             return
-        worker = self.update_view._worker
-        if worker is not None and worker.isRunning():
+        if self.update_view.is_busy:
             QMessageBox.information(
                 self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
             )

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QTabWidget, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QMessageBox
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.sunat_config_view import SunatConfigView
@@ -27,6 +27,7 @@ class WorkspaceDesktopTests(unittest.TestCase):
     def setUp(self):
         self.api = Mock()
         self.api.listar_empresas.return_value = EMPRESAS
+        self.api.listar_cuentas.return_value = []
         self.api.listar_todas_empresas.return_value = EMPRESAS
         self.api.obtener_configuracion.return_value = {
             "client_id": "client-test", "ambiente": "produccion",
@@ -202,6 +203,99 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertFalse(new_importer.confirm_button.isEnabled())
         self.assertEqual(new_importer._contenido, b"")
         self.assertEqual(new_importer.table.rowCount(), 0)
+
+    def test_menu_solo_modulos_operativos_y_navegacion_completa(self):
+        view = self._connection()
+        self._login(view, 7)
+        workspace = view.workspace
+        names = ["Resumen", "SIRE · RVIE / RCE", "Consulta de CPE",
+                 "Comprobantes", "Plan contable", "Libro Diario", "Informes contables", "Cuentas por cobrar", "Cuentas por pagar", "Actualizar sistema"]
+        self.assertEqual(len(workspace.nav_buttons), len(names))
+        self.assertEqual(workspace.pages.count(), len(names))
+        self.assertFalse(hasattr(workspace, "buzon_view"))
+        self.assertFalse(any("Buzón" in label.text()
+                             for label in workspace.pages.widget(0).findChildren(QLabel)))
+        for index, (button, name) in enumerate(zip(workspace.nav_buttons, names)):
+            self.assertIn(name, button.text())
+            button.click()
+            self.assertEqual(workspace.pages.currentIndex(), index)
+            self.assertEqual(button.objectName(), "navActive")
+            self.assertTrue(all(other.objectName() != "navActive"
+                                for other in workspace.nav_buttons if other is not button))
+        self.assertIs(workspace.pages.widget(1), workspace.sire_view)
+        self.assertIs(workspace.pages.widget(2), workspace.cpe_view)
+        self.assertIs(workspace.pages.widget(3), workspace.comprobantes_view)
+        self.assertIs(workspace.pages.widget(4), workspace.plan_contable_view)
+        self.assertIs(workspace.pages.widget(5), workspace.libro_diario_view)
+        self.assertIs(workspace.pages.widget(6), workspace.informes_view)
+        self.assertIs(workspace.pages.widget(7), workspace.cobrar_view)
+        self.assertIs(workspace.pages.widget(8), workspace.pagar_view)
+        self.assertIs(workspace.pages.widget(9), workspace.update_view)
+        self.assertFalse(any("Guías de remisión" in button.text() for button in workspace.nav_buttons))
+        self.assertTrue(all(not field.text() for field in (
+            view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))
+        workspace.logout_button.click()
+        self.assertFalse(hasattr(view, "workspace"))
+        self.assertIs(view.stack.currentWidget(), view.connection_page)
+
+    def test_ocultar_mostrar_menu_conserva_pantalla_campos_y_espacio(self):
+        view = self._connection()
+        view.resize(1450, 850)
+        view.show()
+        self._login(view, 7)
+        workspace = view.workspace
+        workspace.nav_buttons[2].click()
+        self.app.processEvents()
+        cpe = workspace.cpe_view
+        cpe.ruc.setText("20123456789")
+        cpe.serie.setText("F001")
+        anterior = workspace.pages.width()
+        calls = list(self.api.mock_calls)
+        self.assertTrue(workspace.sidebar.isVisible())
+        self.assertTrue(workspace.sidebar_toggle.isVisible())
+        self.assertTrue(workspace.sidebar_toggle.isChecked())
+        self.assertEqual(workspace.sidebar_toggle.accessibleName(), "Ocultar menú lateral")
+        workspace.sidebar_toggle.click()
+        self.app.processEvents()
+        self.assertTrue(workspace.sidebar.isHidden())
+        self.assertTrue(workspace.sidebar_toggle.isVisible())
+        self.assertFalse(workspace.sidebar_toggle.isChecked())
+        self.assertEqual(workspace.sidebar_toggle.toolTip(), "Mostrar menú lateral")
+        self.assertGreater(workspace.pages.width(), anterior)
+        self.assertIs(workspace.pages.currentWidget(), cpe)
+        self.assertEqual(cpe.ruc.text(), "20123456789")
+        self.assertEqual(cpe.serie.text(), "F001")
+        workspace.sidebar_toggle.click()
+        self.app.processEvents()
+        self.assertTrue(workspace.sidebar.isVisible())
+        self.assertTrue(workspace.sidebar_toggle.isChecked())
+        self.assertIs(workspace.pages.currentWidget(), cpe)
+        self.assertEqual(workspace.nav_buttons[2].objectName(), "navActive")
+        self.assertEqual(workspace.pages.width(), anterior)
+        self.assertEqual(self.api.mock_calls, calls)
+
+    def test_menu_visual_disponible_sin_desbloquear_operaciones(self):
+        view = self._connection()
+        self._login(view, 7)
+        workspace = view.workspace
+        workspace.nav_buttons[3].click()
+        page = workspace.pages.currentWidget()
+        importer = workspace.comprobantes_view
+        importer._busy = True
+        importer.busy_changed.emit(True)
+        self.assertTrue(workspace.sidebar_toggle.isEnabled())
+        workspace.sidebar_toggle.click()
+        self.assertTrue(workspace.sidebar.isHidden())
+        self.assertIs(workspace.pages.currentWidget(), page)
+        workspace.sidebar_toggle.click()
+        self.assertFalse(workspace.sidebar.isHidden())
+        self.assertTrue(all(not b.isEnabled() for b in workspace.nav_buttons))
+        self.assertFalse(workspace.logout_button.isEnabled())
+        self.assertEqual(workspace.nav_buttons[3].objectName(), "navActive")
+        importer._busy = False
+        importer.busy_changed.emit(False)
+        self.assertTrue(all(b.isEnabled() for b in workspace.nav_buttons))
+        self.assertTrue(workspace.logout_button.isEnabled())
 
     def test_navigation_locked_during_import(self):
         view = self._connection()

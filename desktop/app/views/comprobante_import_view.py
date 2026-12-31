@@ -1,17 +1,21 @@
 """Importación local de comprobantes para la empresa de la sesión SUNAT."""
 
 import csv
+from datetime import date
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
     QFrame, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from desktop.app.services.sunat_api_client import SunatApiClient, SunatApiError
+from desktop.app.services.sire_descarga import preparar_consulta_local
+from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
 
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -91,20 +95,6 @@ class ComprobanteImportView(QWidget):
         self._sync_controls()
 
     def _build_ui(self):
-        self.setStyleSheet("""
-            QWidget { background: #0f1216; color: #edf2f7; font-family: "Segoe UI"; font-size: 10pt; }
-            QLabel#title { font-size: 20px; font-weight: 750; }
-            QLabel#muted { color: #94a3b3; }
-            QLabel#summary { color: #edf2f7; font-weight: 650; padding: 9px; background: #171e26; border: 1px solid #2b3744; border-radius: 8px; }
-            QLineEdit, QComboBox { background: #1c2530; border: 1px solid #2b3744; border-radius: 8px; padding: 7px 9px; }
-            QComboBox QAbstractItemView { background: #171e26; selection-background-color: #263d54; }
-            QPushButton { background: #1c2530; border: 1px solid #2b3744; border-radius: 8px; padding: 8px 12px; }
-            QPushButton:hover { background: #263544; }
-            QPushButton#primary { background: #2378bd; color: white; font-weight: 750; }
-            QPushButton:disabled, QPushButton#primary:disabled { background: #1b2026; color: #687584; }
-            QTableWidget { background: #171e26; alternate-background-color: #1c2530; gridline-color: #2b3744; border: 1px solid #2b3744; selection-background-color: #263d54; selection-color: white; }
-            QHeaderView::section { background: #202a35; color: #edf2f7; padding: 7px; border: 0; border-bottom: 1px solid #2b3744; font-weight: 650; }
-        """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -116,9 +106,14 @@ class ComprobanteImportView(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(10)
+        head = QHBoxLayout()
         title = QLabel("Importar comprobantes")
         title.setObjectName("title")
-        layout.addWidget(title)
+        head.addWidget(title, 1)
+        self.registrados_button = QPushButton("Ver comprobantes registrados")
+        self.registrados_button.clicked.connect(self._ver_registrados)
+        head.addWidget(self.registrados_button)
+        layout.addLayout(head)
         description = QLabel(
             "Revisa tus compras y ventas antes de guardarlas en Syscontable. "
             "Esta operación no envía información a SUNAT."
@@ -220,13 +215,49 @@ class ComprobanteImportView(QWidget):
     def is_busy(self):
         return self._busy
 
+    def _ver_registrados(self):
+        if self._busy:
+            return
+        selector = QDialog(self)
+        selector.setWindowTitle("Comprobantes registrados · MySQL")
+        selector.resize(480, 180)
+        form = QFormLayout(selector)
+        libro = QComboBox()
+        libro.addItem("Compras (RCE)", "rce")
+        libro.addItem("Ventas (RVIE)", "rvie")
+        periodo = QLineEdit(date.today().strftime("%Y%m"))
+        periodo.setMaxLength(6)
+        form.addRow("Registro:", libro)
+        form.addRow("Período tributario (AAAAMM):", periodo)
+        note = QLabel("Solo documentos con período asignado. No se consulta SUNAT.")
+        note.setWordWrap(True)
+        form.addRow(note)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        actions.button(QDialogButtonBox.StandardButton.Ok).setText("Consultar")
+        actions.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        actions.accepted.connect(selector.accept)
+        actions.rejected.connect(selector.reject)
+        form.addRow(actions)
+        while selector.exec() == QDialog.DialogCode.Accepted:
+            p, l = periodo.text().strip(), libro.currentData()
+            if not re.fullmatch(r"[0-9]{4}(0[1-9]|1[0-2])", p):
+                QMessageBox.warning(self, "Período", "Ingresa un período válido en formato AAAAMM.")
+                continue
+            try:
+                consulta = preparar_consulta_local(self.api.comprobantes_contables(self._empresa_id, l, p), l, p)
+            except (SunatApiError, ValueError) as exc:
+                QMessageBox.warning(self, "Comprobantes registrados", str(exc))
+                continue
+            SireConsultaDialog(consulta, self, api=self.api, empresa_id=self._empresa_id).exec()
+            break
+
     def _company_id(self):
         return self._empresa_id
 
     def _sync_controls(self):
         for control in (
             self.operation_combo,
-            self.browse_button, self.template_button, self.filter_combo, self.table,
+            self.browse_button, self.template_button, self.filter_combo, self.table, self.registrados_button,
         ):
             control.setEnabled(not self._busy)
         self.preview_button.setEnabled(

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_api_client import LocalTestClient
 from backend.app.main import app
 from backend.app.core.database import get_db
 from backend.app.services.sunat_api_service import SunatApiError
@@ -9,7 +9,7 @@ from backend.app.services.sunat_api_service import SunatApiError
 
 class SireRoutesTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = LocalTestClient(app)
         app.dependency_overrides[get_db] = lambda: Mock()
         self.path = "/api/v1/empresas/7/sunat/sire/rvie/202611/propuesta"
 
@@ -41,6 +41,7 @@ class SireRoutesTests(unittest.TestCase):
         inst.solicitar.assert_called_once_with(7, "rvie", "202611")
         inst.consultar.side_effect = SunatApiError("Error SUNAT", 502)
         self.assertEqual(self.client.get(self.path+"/tickets/202603080000084").status_code, 502)
+        inst.consultar.assert_called_once_with(7, "rvie", "202611", "202603080000084", True)
         self.assertEqual(self.client.post(self.path.replace("rvie","otro")+"/tickets").status_code, 422)
 
     @patch("backend.app.api.routes.sire_propuestas.SireConciliacionService")

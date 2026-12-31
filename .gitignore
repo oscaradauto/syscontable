@@ -28,3 +28,10 @@ htmlcov/
 build/
 dist/
 *.spec
+
+# Archivos locales de credenciales SUNAT (no incluir en el repositorio)
+credenciales.txt
+credenciales-*.txt
+credenciales.tsv
+credenciales-*.tsv
+.syscontable-cred-*

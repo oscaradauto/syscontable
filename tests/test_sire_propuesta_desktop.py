@@ -105,10 +105,12 @@ class DesktopTests(unittest.TestCase):
                     self.app.processEvents()
                     visibles = {b.text() for b in view.findChildren(QPushButton) if b.isVisible()}
                     self.assertTrue({"Solicitar descarga", "Consultar ticket y comparar", "Abrir TXT / ZIP",
-                        "Abrir borrador JSON", "Historial local", "Operaciones MySQL", "Preparar aceptación",
-                        "Revisar preparación", "Ver validaciones", "Vista previa TXT",
-                        "Guardar ZIP para validar", "Guardar borrador local", "Requisitos de preparación",
-                        "Exportar candidatos CSV", "Ver detalle", "Cerrar"} <= visibles)
+                        "Abrir borrador local", "Historial local", "Preparaciones guardadas", "Preparar aceptación",
+                        "Cerrar"} <= visibles)
+                    for boton in (view.consulta_button, view.review_button, view.validation_button,
+                                  view.preview_button, view.zip_button, view.save_button,
+                                  view.preflight_button, view.export_button, view.detail_button):
+                        self.assertFalse(boton.isVisible())
                     self.assertFalse(any("envío" in t.lower() or "confirmar" in t.lower()
                                          or "presentar" in t.lower() for t in visibles))
                     self.assertFalse(view.report_button.isVisible())
@@ -180,6 +182,90 @@ class DesktopTests(unittest.TestCase):
         self.api.solicitar_propuesta_sire.assert_called_once_with(7,"rvie",PERIODO)
         self.api.consultar_propuesta_sire.assert_called_once_with(7,"rvie",PERIODO,TICKET)
         self.assertEqual(len(self.api.method_calls), 2)
+
+    def test_propuesta_descarga_original_y_exporta_solo_sunat(self):
+        original = zip_txt(txt()+txt(numero="2"))
+        self.view.ticket.setText(TICKET)
+        self.api.consultar_propuesta_sire.return_value = {
+            "ticket": TICKET, "listo": True, "comparacion": comparacion(),
+            "archivo_b64": b64encode(original).decode(), "extension": "zip"}
+        self.view.check_button.click()
+        self.esperar()
+        self.assertTrue(self.view.consulta_button.isVisible())
+        with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
+            self.view.consulta_button.click()
+            consulta = dialog.call_args.args[0]
+            self.assertEqual(consulta.paquete, original)
+            self.assertEqual(len(consulta.documentos), 2)
+            self.assertEqual(consulta.archivos[0].contenido, txt()+txt(numero="2"))
+            dialog.return_value.exec.assert_called_once()
+        self.view.ticket.setText("202603080000085")
+        self.assertFalse(self.view.consulta_button.isVisible())
+        self.assertIsNone(self.view._original)
+        self.api.ejecutar_operacion_sire.assert_not_called()
+
+    def test_registro_presentado_abre_detalle_y_exporta_sin_comparar(self):
+        self.view.close()
+        self.view = SireRegistroDialog(self.api, 7, "rce", PERIODO)
+        self.view.show()
+        self.view.ticket.setText(TICKET)
+        original = zip_txt(txt("rce"))
+        self.api.consultar_registro_rce.return_value = {
+            "ticket": TICKET, "listo": True, "empresa_id": 7, "periodo": PERIODO,
+            "libro": "rce", "ruc": RUC, "archivo_b64": b64encode(original).decode()}
+        self.assertFalse(self.view.consulta_button.isVisible())
+        self.view.check_button.click()
+        self.esperar()
+        self.assertTrue(self.view.consulta_button.isVisible())
+        with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
+            self.view.consulta_button.click()
+            consulta = dialog.call_args.args[0]
+            self.assertEqual(consulta.origen, "REGISTRO PRESENTADO")
+            self.assertEqual(len(consulta.documentos), 1)
+            self.assertEqual(consulta.archivos[0].contenido, txt("rce"))
+            dialog.return_value.exec.assert_called_once()
+        self.api.consultar_propuesta_sire.assert_not_called()
+        self.api.ejecutar_operacion_sire.assert_not_called()
+
+    def test_vista_descarga_excel_y_txt_desde_controles(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from desktop.app.services.sire_descarga import preparar_consulta
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
+        from openpyxl import load_workbook
+        data = txt()+txt(numero="2")
+        consulta = preparar_consulta("rvie", PERIODO, RUC, "PROPUESTA NO PRESENTADA", TICKET, zip_txt(data))
+        dialog = SireConsultaDialog(consulta, self.view)
+        dialog.show()
+        try:
+            self.assertEqual(dialog.table.rowCount(), 2)
+            self.assertTrue(dialog.txt_button.isVisible())
+            self.assertTrue(dialog.zip_button.isVisible())
+            with TemporaryDirectory() as tmp:
+                txtpath = Path(tmp) / "original.txt"
+                with patch("desktop.app.views.sire_consulta_dialog.QFileDialog.getSaveFileName", return_value=(str(txtpath), "")):
+                    dialog.txt_button.click()
+                self.assertEqual(txtpath.read_bytes(), data)
+                excel = Path(tmp) / "resultado.xlsx"
+                with patch("desktop.app.views.sire_consulta_dialog.QFileDialog.getSaveFileName", return_value=(str(excel), "")):
+                    dialog.excel_button.click()
+                    for _ in range(200):
+                        self.app.processEvents()
+                        if dialog._task is None:
+                            break
+                        QTest.qWait(20)
+                self.assertIsNone(dialog._task)
+                self.assertIn("Excel guardado", dialog.message.text())
+                wb = load_workbook(excel, read_only=True)
+                try:
+                    self.assertEqual(len(list(wb["Comprobantes"].values)), 3)
+                finally:
+                    wb.close()
+        finally:
+            QThreadPool.globalInstance().waitForDone(5000)
+            self.app.processEvents()
+            dialog.close()
+            dialog.deleteLater()
 
     def test_ticket_pendiente_y_comparacion_de_otra_empresa(self):
         self.view.ticket.setText(TICKET)

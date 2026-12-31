@@ -65,6 +65,10 @@ def periodo_no_presentado(respuesta, periodo):
             and str(coincidencias[0].get("desEstado", "")).strip().casefold() == "no presentado")
 
 
+def _solicitar_aceptacion(*args, **kwargs):
+    raise SunatApiError("Aceptación real bloqueada. Solo consulta y preparación SIRE.", 403)
+
+
 def enviar_habilitado():
     # Decisión de alcance de esta rama: ni siquiera .env=true habilita mutaciones.
     return False
@@ -285,7 +289,7 @@ class SireOperacionService(SireConciliacionService):
         endpoint = "rvie/propuesta/web/propuesta" if libro == "rvie" else "rce/propuesta/web/registroslibros"
         accion = "aceptapropuesta" if libro == "rvie" else "aceptarpropuesta"
         try:
-            response = requests.post(f"{BASE}/{endpoint}/{periodo}/{accion}", headers={
+            response = _solicitar_aceptacion(f"{BASE}/{endpoint}/{periodo}/{accion}", headers={
                 "Authorization": f"Bearer {token}", "Accept": "application/json",
                 "Content-Type": "application/json"}, timeout=(5, 30), allow_redirects=False)
             if not 200 <= response.status_code < 300:
@@ -295,7 +299,7 @@ class SireOperacionService(SireConciliacionService):
                 return self._datos(op)
             body = response.json()
             op.ticket_operacion = validar_ticket(str(body["numTicket"]))
-        except (requests.RequestException, ValueError, KeyError, TypeError):
+        except (SunatApiError, requests.RequestException, ValueError, KeyError, TypeError):
             self._evento(op, "RESULTADO_INCIERTO")
             return self._datos(op)
         self._evento(op, "TICKET_RECIBIDO")

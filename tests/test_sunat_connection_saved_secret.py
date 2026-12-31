@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock, patch
 from cryptography.fernet import Fernet
-from fastapi.testclient import TestClient
+from tests.local_api_client import LocalTestClient
 from sqlalchemy import create_engine, DefaultClause, MetaData, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -40,7 +40,7 @@ class ManualSecretTests(unittest.TestCase):
                 yield db
         app.dependency_overrides[get_db] = session
         self.addCleanup(app.dependency_overrides.pop, get_db, None)
-        self.client = TestClient(app)
+        self.client = LocalTestClient(app)
         self.addCleanup(self.client.close)
         key = patch.object(settings, "SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
         key.start()

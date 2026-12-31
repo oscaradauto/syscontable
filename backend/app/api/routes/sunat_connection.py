@@ -1,12 +1,15 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.core.secret_encryption import SecretEncryptionError, validate_encryption_key
 from backend.app.schemas.sunat_connection import (
     SunatCpeValidationInput,
+    SunatCpeConfigInput,
+    SunatCpeConfigResponse,
     SunatConnectionTestInput,
     SunatConnectionTestResponse,
 )
@@ -101,6 +104,54 @@ def consultar_periodos_sire(
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
 
+def _error_configuracion_cpe():
+    return HTTPException(status_code=503, detail=(
+        "No se pudo acceder a la configuración CPE. Verifica MySQL y las migraciones de Alembic."
+    ))
+
+
+@router.get(
+    "/{empresa_id}/sunat/consulta-cpe/configuracion",
+    response_model=SunatCpeConfigResponse,
+    summary="Consultar configuración CPE sin devolver secretos",
+)
+def obtener_configuracion_cpe(empresa_id: int, db: Session = Depends(get_db)):
+    try:
+        config = SunatOAuthService(db).obtener_configuracion_cpe(empresa_id)
+        return SunatCpeConfigResponse(
+            configurada=config is not None, client_id=config.client_id if config else None
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except SQLAlchemyError:
+        raise _error_configuracion_cpe() from None
+
+
+@router.put(
+    "/{empresa_id}/sunat/consulta-cpe/configuracion",
+    response_model=SunatCpeConfigResponse,
+    summary="Validar y guardar credenciales independientes de CPE",
+)
+def configurar_cpe(
+    empresa_id: int, datos: SunatCpeConfigInput, db: Session = Depends(get_db),
+):
+    try:
+        config = SunatOAuthService(db).configurar_cpe(
+            empresa_id, datos.client_id, datos.client_secret.get_secret_value()
+        )
+        return SunatCpeConfigResponse(configurada=True, client_id=config.client_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (ValueError, SecretEncryptionError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except SunatOAuthError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+    except SQLAlchemyError:
+        raise _error_configuracion_cpe() from None
+
+
 @router.post(
     "/{empresa_id}/sunat/consulta-cpe",
     summary="Consultar la validez de un comprobante electrónico en SUNAT",
@@ -117,7 +168,9 @@ def consultar_validez_cpe(
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except ValueError as error:
+    except (ValueError, SecretEncryptionError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except (SunatApiError, SunatOAuthError) as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+    except SQLAlchemyError:
+        raise _error_configuracion_cpe() from None

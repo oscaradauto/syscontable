@@ -37,10 +37,7 @@ class ComprobanteModelTests(unittest.TestCase):
                 tuple(column.name for column in constraint.columns)
                 == (
                     "empresa_id",
-                    "tipo_operacion",
-                    "tipo_comprobante",
-                    "serie",
-                    "numero",
+                    "identidad",
                 )
                 for constraint in unique_constraints
             )

@@ -10,7 +10,7 @@ import unittest
 from datetime import date, timedelta
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
+from tests.local_api_client import LocalTestClient
 from openpyxl import Workbook
 
 from backend.app.core.config import settings
@@ -43,7 +43,7 @@ class ComprobantesMySQLIntegrationTests(unittest.TestCase):
         cls.db = SessionLocal()
         cls.empresa_id = cls._crear_empresa("EMPRESA PRUEBA INTEGRACION SYSContable")
         cls.otra_empresa_id = cls._crear_empresa("SEGUNDA EMPRESA PRUEBA INTEGRACION")
-        cls.client = TestClient(app)
+        cls.client = LocalTestClient(app)
 
     @classmethod
     def _crear_empresa(cls, razon_social):

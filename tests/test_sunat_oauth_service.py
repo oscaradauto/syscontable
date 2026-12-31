@@ -23,7 +23,7 @@ class SunatOAuthCredentialTests(unittest.TestCase):
         self.service.repository = Mock()
         self.service.repository.get_by_empresa_id.return_value = (
             SimpleNamespace(
-                client_id="59e76bb0-8fb2-4fe4-997b-cda9e54739d4",
+                client_id="00000000-0000-4000-8000-000000000001",
                 client_secret_cifrado="secreto-cifrado-de-prueba",
                 activo=True,
                 ambiente="produccion",
@@ -58,7 +58,7 @@ class SunatOAuthCredentialTests(unittest.TestCase):
         self.assertEqual(kwargs["data"]["grant_type"], "password")
         self.assertEqual(kwargs["data"]["scope"], "https://api-sire.sunat.gob.pe")
         self.assertEqual(kwargs["headers"]["Content-Type"], "application/x-www-form-urlencoded")
-        self.assertTrue(args[0].endswith("/clientessol/59e76bb0-8fb2-4fe4-997b-cda9e54739d4/oauth2/token/"))
+        self.assertTrue(args[0].endswith("/clientessol/00000000-0000-4000-8000-000000000001/oauth2/token/"))
 
     def test_rechaza_ruc_con_formato_invalido_antes_de_llamar_sunat(self):
         self.db.get = lambda _model, _empresa_id: SimpleNamespace(ruc="123", activo=True)
@@ -94,30 +94,11 @@ class SunatOAuthCredentialTests(unittest.TestCase):
         self.assertNotIn("clave-sol", message)
 
     @patch("backend.app.services.sunat_oauth_service.requests.post")
-    def test_consulta_cpe_no_envia_credenciales_sol(self, post):
-        post.return_value = Mock(
-            status_code=200,
-            json=lambda: {
-                "access_token": "token-cpe",
-                "token_type": "Bearer",
-                "expires_in": 1800,
-            },
-        )
-
-        self.service.probar_credenciales(
-            empresa_id=3,
-            servicio="consulta_cpe",
-            usuario_sol="usuario-sol",
-            clave_sol="clave-sol",
-            client_secret="client-secret",
-        )
-
-        _, kwargs = post.call_args
-        self.assertNotIn("username", kwargs["data"])
-        self.assertNotIn("password", kwargs["data"])
-        self.assertEqual(
-            kwargs["data"]["grant_type"], "client_credentials"
-        )
+    def test_consulta_cpe_no_usa_conexion_sol(self, post):
+        with self.assertRaisesRegex(ValueError, "configuración independiente"):
+            self.service.probar_credenciales(
+                3, "consulta_cpe", "usuario-ficticio", "clave-ficticia", "secreto-ficticio")
+        post.assert_not_called()
 
 
 if __name__ == "__main__":

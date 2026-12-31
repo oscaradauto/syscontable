@@ -25,6 +25,7 @@ class ComprobanteServiceTests(unittest.TestCase):
         self.addCleanup(self.repo_patch.stop)
         self.repository = self.repository_class.return_value
         self.service = ComprobanteService(self.db)
+        self.repository.tiene_asiento.return_value = False
 
     def datos_validos(self):
         return ComprobanteCreate.model_validate({
