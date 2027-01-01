@@ -54,6 +54,12 @@ class SyscontableWindow(QWidget):
 
     def closeEvent(self, event):
         workspace = getattr(self.sunat_view, "workspace", None)
+        if workspace is not None and workspace.buzon_en_curso:
+            event.ignore()
+            workspace.cancelar_prueba_buzon()
+            QMessageBox.information(self, "Buzón SUNAT",
+                                    "Espera a que termine la cancelación y vuelve a cerrar.")
+            return
         if workspace is not None and workspace.update_view.is_busy:
             event.ignore()
             QMessageBox.information(self, "Actualizar sistema",
@@ -100,7 +106,13 @@ def main():
         return 1
     app.aboutToQuit.connect(lambda: _stop_packaged_backend(backend_process))
     window = SyscontableWindow()
-    app.aboutToQuit.connect(window.sunat_view.invalidar_preparacion_buzon)
+    def cerrar_buzon():
+        workspace = getattr(window.sunat_view, "workspace", None)
+        if workspace is not None:
+            workspace.esperar_fin_buzon()
+        window.sunat_view.invalidar_preparacion_buzon()
+
+    app.aboutToQuit.connect(cerrar_buzon)
     window.showMaximized()
     return app.exec()
 

@@ -37,7 +37,7 @@ funcionando sin mostrar ningún dato adicional:
 
 ```powershell
 $env:SYSCONTABLE_BUZON_LAB = "1"
-python desktop/main.py
+python -m desktop.main
 Remove-Item Env:SYSCONTABLE_BUZON_LAB
 ```
 

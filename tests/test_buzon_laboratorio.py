@@ -21,6 +21,7 @@ class BuzonLabTests(unittest.TestCase):
             self.assertFalse(lab.permitir_solicitud(base + path, method, tipo))
         self.assertFalse(lab.permitir_solicitud(base.replace(lab.BUZON_HOST, "ejemplo.invalid") + "listNotiMenPag", "GET", "xhr"))
         self.assertTrue(lab.permitir_solicitud(base, "GET", "document"))
+        self.assertTrue(lab.permitir_solicitud(base + "master", "GET", "document"))
         self.assertTrue(lab.permitir_solicitud(base + "listNotiMenPag?tipoMsj=2", "GET", "fetch"))
         self.assertTrue(lab.permitir_solicitud(base + "ajax/listarCarpetas", "GET", "xhr"))
         self.assertTrue(lab.permitir_solicitud(f"https://{lab.LOGIN_HOST}/login", "POST", "document"))
@@ -33,7 +34,7 @@ class BuzonLabTests(unittest.TestCase):
         self.assertNotIn("\x1b", r.mensajes[0].asunto)
         self.assertEqual(r.mensajes[0].adjuntos, 2)
         self.assertEqual(lab.interpretar_listado({"rows": []}, 1, 1).mensajes, ())
-        for bad in ({}, {"rows": [{"codMensaje": None}]}, None):
+        for bad in ({}, {"rows": [{"codMensaje": None}]}, {"estadoRespuesta": "error", "rows": []}, None):
             with self.assertRaises(lab.BuzonLabError):
                 lab.interpretar_listado(bad, 2, 1)
 
@@ -160,7 +161,7 @@ class BuzonBrowserOfflineTests(unittest.TestCase):
                     </form>'''
                 elif not logged_in:
                     response = f'<script>location.replace("https://{lab.LOGIN_HOST}/login")</script>'
-                elif "exe=buzon" in p.query:
+                elif "action=buzon" in p.query:
                     response = f'<iframe src="https://{lab.BUZON_HOST}{lab.BUZON_ROOT}visor/"></iframe>'
                 else:
                     response = f'<p>Bienvenido</p><p>RUC: {fake_ruc}</p><a>Buzón Electrónico</a>'

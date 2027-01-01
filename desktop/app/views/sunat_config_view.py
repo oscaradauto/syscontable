@@ -46,6 +46,9 @@ class SunatConfigView(QWidget):
         self.api = api_client or SunatApiClient()
         # Fase 1: opt-in de desarrollo hasta tener un consumidor funcional.
         self._laboratorio_buzon = os.environ.get("SYSCONTABLE_BUZON_LAB") == "1"
+        # Una acción de desarrollo explícita, no una consulta al iniciar
+        # normalmente la aplicación ni un cambio para las otras empresas.
+        self._fase2_buzon = self._laboratorio_buzon and os.environ.get("SYSCONTABLE_BUZON_FASE2") == "1"
         self._has_sunat_config = False
         self._config_activa = False
         self._configuration_loaded = False
@@ -529,6 +532,11 @@ class SunatConfigView(QWidget):
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.session_changed.emit(True)
+        if self._fase2_buzon:
+            self.workspace.iniciar_prueba_buzon(
+                ruc, navegador=os.environ.get("SYSCONTABLE_BUZON_NAVEGADOR", "msedge"),
+                visible=os.environ.get("SYSCONTABLE_BUZON_VISIBLE") == "1",
+            )
 
     def invalidar_preparacion_buzon(self):
         workspace = getattr(self, "workspace", None)
@@ -536,13 +544,22 @@ class SunatConfigView(QWidget):
             workspace.invalidar_preparacion_buzon()
 
     def closeEvent(self, event):
+        workspace = getattr(self, "workspace", None)
+        if workspace is not None and workspace.buzon_en_curso:
+            event.ignore()
+            workspace.cancelar_prueba_buzon()
+            return
         self.invalidar_preparacion_buzon()
         super().closeEvent(event)
 
     def _return_to_connection(self):
+        workspace = getattr(self, "workspace", None)
+        if workspace is not None and workspace.buzon_en_curso:
+            return
         self.invalidar_preparacion_buzon()
         self.stack.setCurrentWidget(self.connection_page)
         if hasattr(self, "workspace"):
+            self.workspace.resultado_buzon = None
             self.stack.removeWidget(self.workspace)
             self.workspace.deleteLater()
             del self.workspace

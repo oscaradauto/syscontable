@@ -19,6 +19,11 @@ class CredentialFileDesktopTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        flags = patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "0",
+                                        "SYSCONTABLE_BUZON_FASE2": "0",
+                                        "SYSCONTABLE_BUZON_VISIBLE": "0"})
+        flags.start()
+        self.addCleanup(flags.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "credenciales.txt"

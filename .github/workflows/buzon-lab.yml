@@ -4,6 +4,9 @@ on:
     branches: [modulo-buzon-sunat]
     paths:
       - 'desktop/app/services/buzon_laboratorio.py'
+      - 'desktop/app/services/buzon_motor.py'
+      - 'desktop/app/services/buzon_preparacion.py'
+      - 'tests/test_buzon_motor.py'
       - 'scripts/probar_buzon_sunat.py'
       - 'requirements-buzon-lab.txt'
       - 'tests/test_buzon_laboratorio.py'
@@ -25,3 +28,5 @@ jobs:
       - run: python -m pip install -r requirements-buzon-lab.txt
       - name: Test de navegador con portal ficticio, sin credenciales reales
         run: python -m unittest discover -s tests -p test_buzon_laboratorio.py -v
+      - name: Probar el motor de fase 2 con portal ficticio
+        run: python -m unittest tests.test_buzon_motor -v

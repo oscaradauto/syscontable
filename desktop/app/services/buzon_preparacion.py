@@ -19,6 +19,11 @@ class CredencialesBuzon:
         self.usuario_sol = usuario_sol
         self.clave_sol = clave_sol
 
+    def invalidar(self):
+        """Descartar referencias al usuario y clave al terminar el uso."""
+        self.usuario_sol = ""
+        self.clave_sol = ""
+
     def __repr__(self):
         return "<CredencialesBuzon: datos reservados>"
 
@@ -51,6 +56,8 @@ class PreparacionBuzon:
         raise TypeError("La preparación de Buzón no se puede serializar.")
 
     def invalidar(self):
+        if self._credenciales is not None:
+            self._credenciales.invalidar()
         self._credenciales = None
 
     def restante_ms(self) -> int:
@@ -65,10 +72,11 @@ class PreparacionBuzon:
     def retirar(self, empresa_id: int, ruc: str) -> CredencialesBuzon:
         """Consume la preparación, incluso ante un intento de otra empresa."""
         credenciales = self._credenciales if self.restante_ms() else None
-        self.invalidar()
         if (credenciales is None or credenciales.empresa_id != empresa_id
                 or credenciales.ruc != ruc):
+            self.invalidar()
             raise ValueError("La preparación del Buzón no está disponible. Conecta SUNAT nuevamente.")
+        self._credenciales = None
         return credenciales
 
 

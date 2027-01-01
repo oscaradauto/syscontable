@@ -9,11 +9,12 @@ from urllib.parse import unquote, urlsplit
 MENU_HOST = "e-menu.sunat.gob.pe"
 MENU_PATH = "/cl-ti-itmenu/MenuInternet.htm"
 MENU_URL = f"https://{MENU_HOST}{MENU_PATH}?pestana=*&agrupacion=*"
-BUZON_URL = MENU_URL + "&exe=buzon"
+BUZON_URL = f"https://{MENU_HOST}{MENU_PATH}?action=buzon&s=ww1"
 LOGIN_HOST = "api-seguridad.sunat.gob.pe"
 BUZON_HOST = "ww1.sunat.gob.pe"
 BUZON_ROOT = "/ol-ti-itvisornoti/"
 LIST_PATH = BUZON_ROOT + "visor/listNotiMenPag"
+PAGINAS_VISOR = frozenset({BUZON_ROOT + "visor", BUZON_ROOT + "visor/master"})
 READ_PATHS = frozenset({LIST_PATH.lower(), BUZON_ROOT + "visor/ajax/listarcarpetas", BUZON_ROOT + "visor/listarcarpetas"})
 STATIC_TYPES = frozenset({"document", "script", "stylesheet", "image", "font", "media"})
 MAX_PAGES = 4
@@ -72,17 +73,19 @@ def permitir_solicitud(url: str, method: str, resource_type: str) -> bool:
         return False
     # Solo página inicial del visor o recursos estáticos; no endpoints
     # arbitrarios aunque el navegador los clasifique como navegación.
-    return path.rstrip("/") in {BUZON_ROOT.rstrip("/"), BUZON_ROOT + "visor"} or bool(
+    return path.rstrip("/") in {BUZON_ROOT.rstrip("/"), *PAGINAS_VISOR} or bool(
         re.search(r"\.(?:html?|js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webp)$", path)
     )
 
 
-def instalar_barrera(context, rutas_bloqueadas: set[str] | None = None) -> dict[str, int]:
+def instalar_barrera(context, rutas_bloqueadas: set[str] | None = None,
+                     *, politica=None) -> dict[str, int]:
     bloqueos = {"detalle": 0, "otros": 0}
 
     def interceptar(route):
         req = route.request
-        if permitir_solicitud(req.url, req.method, req.resource_type):
+        if ((politica is None or politica(req))
+                and permitir_solicitud(req.url, req.method, req.resource_type)):
             route.fallback()
         else:
             clave = "detalle" if "obtenerdetallenotimen" in unquote(req.url).lower() else "otros"
@@ -118,6 +121,10 @@ def _entero(valor: object) -> int | None:
 def interpretar_listado(datos: object, tipo: int, pagina: int) -> Listado:
     if not isinstance(datos, dict) or not isinstance(datos.get("rows"), list):
         raise BuzonLabError("SUNAT no devolvió el formato de listado esperado (rows).")
+    if datos.get("estadoRespuesta") is not None:
+        # En la respuesta de listado observada, estadoRespuesta es null.
+        # No interpretar una respuesta semántica distinta como bandeja vacía.
+        raise BuzonLabError("SUNAT informó un estado de listado no reconocido.")
     if len(datos["rows"]) > 1000:
         raise BuzonLabError("SUNAT devolvió una cantidad inesperada de filas.")
     mensajes = []
@@ -148,7 +155,7 @@ def _origen(url: str, host: str) -> bool:
 
 
 def _es_visor(frame) -> bool:
-    return _origen(frame.url, BUZON_HOST) and (_path(frame.url) == BUZON_ROOT + "visor" or _path(frame.url).startswith(BUZON_ROOT + "visor/"))
+    return _origen(frame.url, BUZON_HOST) and _path(frame.url).rstrip("/") in PAGINAS_VISOR
 
 
 def _visible_unico(frame, nombre: str, rol: str):
@@ -225,12 +232,13 @@ def _metodo_autenticacion(page):
     return None
 
 
-def _esperar_menu_sol(page, *, visible: bool, preferir_sin_codigo: bool, etapa):
+def _esperar_menu_sol(page, *, visible: bool, preferir_sin_codigo: bool, etapa, comprobar=lambda: None):
     from playwright.sync_api import Error as BrowserError
     seleccion_realizada = False
 
     def consultar_estado():
         nonlocal seleccion_realizada
+        comprobar()
         try:
             metodo = _metodo_autenticacion(page)
             autenticado = _menu_autenticado(page) if metodo is None else False
@@ -263,10 +271,16 @@ def _menu_autenticado(page) -> bool:
     for frame in page.frames:
         if not _origen(frame.url, MENU_HOST):
             continue
-        for patron in (re.compile(r"Buz[oó]n\s+Electr[oó]nico", re.I), re.compile(r"Bienvenido", re.I)):
+        indicadores = (
+            re.compile(r"Buz[oó]n\s+Electr[oó]nico", re.I),
+            re.compile(r"Bienvenido|^Salir$|^Cerrar sesi[oó]n$", re.I),
+        )
+        visibles = []
+        for patron in indicadores:
             loc = frame.get_by_text(patron)
-            if any(loc.nth(i).is_visible() for i in range(min(loc.count(), 20))):
-                return True
+            visibles.append(any(loc.nth(i).is_visible() for i in range(min(loc.count(), 20))))
+        if all(visibles):
+            return True
     return False
 
 
@@ -329,12 +343,15 @@ def _navegar_portal(page, url, *, visible: bool):
         # de manera manual; no cambiar UA, TLS, ni protecciones del portal.
 
 
-def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False, preferir_sin_codigo: bool = True, progreso=None):
+def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False,
+                 preferir_sin_codigo: bool = True, progreso=None, autenticado=None,
+                 comprobar=lambda: None):
     if not re.fullmatch(r"[0-9]{11}", ruc) or not usuario.strip() or not clave:
         raise BuzonLabError("RUC o credenciales incompletos.")
     from playwright.sync_api import Error as BrowserError
 
     def etapa(nombre):
+        comprobar()
         if progreso is not None:
             progreso(nombre)
 
@@ -345,6 +362,7 @@ def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = Fa
             return None
 
     def esperar_browser():
+        comprobar()
         page.wait_for_timeout(250)
 
     etapa("Abriendo menú SOL")
@@ -356,6 +374,7 @@ def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = Fa
         etapa("Formulario reconocido; completando credenciales")
         # Comprobar origen de nuevo antes de cada llenado, y antes de enviar.
         for campo, valor in zip(campos, (ruc, usuario.strip(), clave)):
+            comprobar()
             if not _origen(frame.url, LOGIN_HOST):
                 raise BuzonLabError("Cambió el origen del formulario SOL; no se enviaron más datos.")
             campo.fill(valor, timeout=10000)
@@ -373,12 +392,17 @@ def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = Fa
         else:
             print("Si aparece una verificación obligatoria, complétala personalmente en SUNAT.", flush=True)
     etapa("Esperando menú autenticado")
-    if not _esperar_menu_sol(page, visible=visible, preferir_sin_codigo=preferir_sin_codigo, etapa=etapa):
+    if not _esperar_menu_sol(page, visible=visible, preferir_sin_codigo=preferir_sin_codigo, etapa=etapa, comprobar=comprobar):
         raise BuzonLabError("No se confirmó el acceso al menú SOL. Verifica credenciales o validación requerida; no se reintentó el envío.")
+    if autenticado is not None:
+        autenticado()
     etapa("Comprobando identidad del menú")
     # Identidad independiente cuando el menú muestra el RUC como tal.
-    texto_menu = page.locator("body").inner_text(timeout=5000)
-    rucs_visibles = set(re.findall(r"\bRUC\s*:\s*([0-9]{11})\b", texto_menu, re.I))
+    rucs_visibles = set()
+    for menu_frame in page.frames:
+        if _origen(menu_frame.url, MENU_HOST):
+            texto_menu = menu_frame.locator("body").inner_text(timeout=5000)
+            rucs_visibles.update(re.findall(r"\bRUC\s*:\s*([0-9]{11})\b", texto_menu, re.I))
     if rucs_visibles and rucs_visibles != {ruc}:
         raise BuzonLabError("El RUC visible del menú no corresponde al seleccionado; se detuvo la prueba.")
     identidad_confirmada = ruc in rucs_visibles

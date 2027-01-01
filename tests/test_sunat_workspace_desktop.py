@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QMessageBox
+from PySide6.QtTest import QTest
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.sunat_config_view import SunatConfigView
@@ -25,6 +26,11 @@ class WorkspaceDesktopTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        flags = patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "0",
+                                        "SYSCONTABLE_BUZON_FASE2": "0",
+                                        "SYSCONTABLE_BUZON_VISIBLE": "0"})
+        flags.start()
+        self.addCleanup(flags.stop)
         self.api = Mock()
         self.api.listar_empresas.return_value = EMPRESAS
         self.api.listar_cuentas.return_value = []
@@ -205,6 +211,40 @@ class WorkspaceDesktopTests(unittest.TestCase):
             view = self._connection()
         with patch.object(QMessageBox, "warning"):
             self._login(view, 7)
+        self.assertFalse(hasattr(view, "workspace"))
+
+    def test_buzon_fase2_reutiliza_credenciales_en_trabajador_y_mantiene_sire(self):
+        from desktop.app.services.buzon_motor import EventoBuzon, ResultadoBuzon, BandejaBuzon
+        self.api.probar_conexion.return_value.update(estado="conectado", vigencia_segundos=3600)
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "1", "SYSCONTABLE_BUZON_FASE2": "1",
+                                     "SYSCONTABLE_BUZON_NAVEGADOR": "msedge"}):
+            view = self._connection()
+
+        entregas = []
+        def simular(credenciales, **kwargs):
+            entregas.append((credenciales.empresa_id, credenciales.ruc, credenciales.usuario_sol,
+                             credenciales.clave_sol, kwargs["visible"]))
+            for i in range(6):
+                kwargs["emitir"](EventoBuzon(i, 5, "Hito simulado"))
+            return ResultadoBuzon(7, "20123456789", BandejaBuzon(2, (), 1), BandejaBuzon(1, (), 1))
+
+        with patch("desktop.app.services.buzon_worker.consultar_buzon", side_effect=simular), \
+             patch.object(QMessageBox, "information") as informacion:
+            self._login(view, 7)
+            workspace = view.workspace
+            for _ in range(200):
+                if not workspace.buzon_en_curso:
+                    break
+                QTest.qWait(10)
+            self.assertFalse(workspace.buzon_en_curso)
+            informacion.assert_called_once()
+        self.assertEqual(entregas, [(7, "20123456789", "usuario-prueba", "clave-prueba", False)])
+        self.assertIsNone(workspace._preparacion_buzon)
+        self.assertIsNotNone(workspace.resultado_buzon)
+        self.assertFalse(any("Buzón" in b.text() for b in workspace.nav_buttons))
+        self.assertTrue(workspace.logout_button.isEnabled())
+        workspace.logout_button.click()
+        self.assertIsNone(workspace.resultado_buzon)
         self.assertFalse(hasattr(view, "workspace"))
 
     def test_workspace_menu_and_session_isolation(self):
