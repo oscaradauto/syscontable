@@ -1,4 +1,6 @@
 from html import escape
+from math import ceil
+from time import monotonic
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -40,6 +42,10 @@ class SunatWorkspaceView(QWidget):
         api_client: SunatApiClient | None = None,
         on_logout=None,
         preparacion_buzon: PreparacionBuzon | None = None,
+        buzon_habilitado: bool = False,
+        buzon_ruc: str = "",
+        buzon_navegador: str = "msedge",
+        buzon_visible: bool = False,
     ):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
@@ -47,6 +53,16 @@ class SunatWorkspaceView(QWidget):
         self.empresa_label = empresa_label
         self.on_logout = on_logout
         self._preparacion_buzon = preparacion_buzon
+        self._buzon_habilitado = buzon_habilitado
+        self._buzon_ruc = buzon_ruc
+        self._buzon_navegador = buzon_navegador
+        self._buzon_visible = buzon_visible
+        self._buzon_intentado = False
+        self._buzon_cancelado = False
+        self._reintento_buzon = None
+        self._reintento_vence = 0.0
+        self._buzon_estado = None
+        self._buzon_reintentar = None
         self._buzon_worker = None
         self._buzon_dialogo = None
         self.resultado_buzon = None
@@ -68,6 +84,15 @@ class SunatWorkspaceView(QWidget):
         if self._preparacion_buzon is not None:
             self._preparacion_buzon.invalidar()
             self._preparacion_buzon = None
+        if self._reintento_buzon is not None:
+            self._reintento_buzon.invalidar()
+            self._reintento_buzon = None
+        self._reintento_vence = 0.0
+        if self._buzon_reintentar is not None:
+            self._buzon_reintentar.hide()
+        if (self._buzon_estado is not None and not self.buzon_en_curso
+                and self.resultado_buzon is None):
+            self._buzon_estado.setText("La preparación temporal ya no está disponible. Vuelve a conectar SUNAT desde Salir.")
 
     def retirar_credenciales_buzon(self, ruc: str) -> CredencialesBuzon:
         """Punto de entrega de uso único para la fase de conexión SOL."""
@@ -85,20 +110,55 @@ class SunatWorkspaceView(QWidget):
         # si el hilo acaba de terminar y tiene señales pendientes.
         return self._buzon_worker is not None
 
+    def _abrir_buzon(self):
+        """La única entrada automática al motor es el clic del menú."""
+        if not self._buzon_habilitado or self.buzon_en_curso:
+            return
+        self._show_page(10)
+        if not self._buzon_intentado:
+            self._buzon_intentado = True
+            self.iniciar_prueba_buzon(self._buzon_ruc, navegador=self._buzon_navegador,
+                                     visible=self._buzon_visible)
+
     def iniciar_prueba_buzon(self, ruc: str, *, navegador="msedge", visible=False):
-        """Solo laboratorio fase 2: reutiliza la entrega de la sesión activa."""
-        if self.buzon_en_curso:
+        """Solo a solicitud del módulo: una entrega dentro de su vigencia."""
+        if self.buzon_en_curso or not self._buzon_habilitado:
+            return
+        if self.pages.currentIndex() != 10:
             return
         self.resultado_buzon = None
+        restante = self._preparacion_buzon.restante_ms() if self._preparacion_buzon else 0
+        vence = monotonic() + restante / 1000
         try:
             credenciales = self.retirar_credenciales_buzon(ruc)
         except ValueError:
-            QMessageBox.warning(self, "Buzón SUNAT",
-                                "Preparación no disponible. La sesión SIRE continúa activa.")
+            mensaje = "La preparación temporal no está disponible. Vuelve a conectar SUNAT desde Salir."
+            self._buzon_estado.setText(mensaje)
+            QMessageBox.warning(self, "Buzón SUNAT", mensaje)
             return
+        self._lanzar_buzon(credenciales, ruc, navegador, visible, vence)
+
+    def _probar_buzon_visible(self):
+        """Un segundo intento, decidido por el usuario, solo antes del primer envío."""
+        if self.buzon_en_curso or self.pages.currentIndex() != 10:
+            return
+        datos, vence = self._reintento_buzon, self._reintento_vence
+        self._reintento_buzon = None
+        self.invalidar_preparacion_buzon()
+        if (datos is None or monotonic() >= vence or datos.empresa_id != self.empresa_id
+                or datos.ruc != self._buzon_ruc):
+            if datos is not None:
+                datos.invalidar()
+            self._buzon_estado.setText("La preparación venció. Vuelve a conectar SUNAT desde Salir.")
+            return
+        self._lanzar_buzon(datos, self._buzon_ruc, self._buzon_navegador, True, vence)
+
+    def _lanzar_buzon(self, credenciales, ruc, navegador, visible, vence):
+        self._buzon_cancelado = False
+        self._buzon_estado.setText("Conectando con Buzón SUNAT…")
         self._buzon_worker = BuzonWorker(
             credenciales, empresa_id=self.empresa_id, ruc=ruc,
-            navegador=navegador, visible=visible, parent=self,
+            navegador=navegador, visible=visible, vence=vence, parent=self,
         )
         dialogo = QProgressDialog("Conectando con Buzón SUNAT…", "Cancelar", 0, 5, self)
         dialogo.setWindowTitle("Buzón SUNAT · prueba de conexión")
@@ -118,6 +178,7 @@ class SunatWorkspaceView(QWidget):
 
     def cancelar_prueba_buzon(self):
         if self._buzon_worker is not None:
+            self._buzon_cancelado = True
             self._buzon_worker.requestInterruption()
             if self._buzon_dialogo is not None:
                 self._buzon_dialogo.setLabelText("Cancelando; esperando cierre seguro del navegador…")
@@ -127,6 +188,7 @@ class SunatWorkspaceView(QWidget):
         if self._buzon_worker is not None:
             self._buzon_worker.requestInterruption()
             self._buzon_worker.wait()
+            self._buzon_worker.descartar_recuperacion()
         self.resultado_buzon = None
         self.invalidar_preparacion_buzon()
 
@@ -151,24 +213,45 @@ class SunatWorkspaceView(QWidget):
         # Los resultados quedan únicamente en la sesión de la misma empresa.
         self.resultado_buzon = worker.resultado
         error = worker.error
-        cancelado = worker.cancelado
+        cancelado = worker.cancelado or self._buzon_cancelado
         avance = worker.completadas * 20
+        recuperacion, vence = worker.retirar_recuperacion()
         worker.deleteLater()
         self._operation_busy_changed(False)
+        if cancelado:
+            self.resultado_buzon = None
+            if recuperacion is not None:
+                recuperacion.invalidar()
+                recuperacion = None
+        if recuperacion is not None:
+            restante = ceil((vence - monotonic()) * 1000)
+            if restante > 0:
+                self._reintento_buzon = recuperacion
+                self._reintento_vence = vence
+                self._vencimiento_buzon.start(restante)
+                self._buzon_reintentar.show()
+            else:
+                recuperacion.invalidar()
         if self.resultado_buzon is not None:
             n = len(self.resultado_buzon.notificaciones.registros)
             m = len(self.resultado_buzon.mensajes.registros)
+            self._buzon_estado.setText(f"Consulta completada. Notificaciones: {n} · Mensajes: {m}.")
             print(f"Buzón SUNAT: prueba completada. Notificaciones: {n}; mensajes: {m}.", flush=True)
             QMessageBox.information(self, "Buzón SUNAT",
                                     f"Consulta completada.\nNotificaciones: {n}\nMensajes: {m}\n"
                                     "No se abrieron mensajes ni adjuntos. La sesión temporal se cerró.")
         elif cancelado:
+            self._buzon_estado.setText("Consulta cancelada. SIRE continúa activo. Vuelve a conectar SUNAT para otra consulta.")
             print("Buzón SUNAT: consulta cancelada.", flush=True)
         else:
+            siguiente = ("Puedes probar con el navegador visible mediante el botón de esta pantalla. "
+                         "No se abrirá por sí solo." if self._reintento_buzon is not None else
+                         "Para realizar otra prueba, vuelve a conectar SUNAT desde Salir.")
+            mensaje = (f"Consulta no completada ({avance}%).\n{error or 'Sin resultado.'}\n"
+                       f"La sesión SIRE sigue activa. {siguiente}")
+            self._buzon_estado.setText(mensaje)
             print(f"Buzón SUNAT: prueba detenida ({avance}%). {error or 'Sin resultado.'}", flush=True)
-            QMessageBox.warning(self, "Buzón SUNAT",
-                                f"Consulta no completada ({avance}%).\n{error or 'Sin resultado.'}\n"
-                                "La sesión SIRE sigue activa. No se reintentó automáticamente.")
+            QMessageBox.warning(self, "Buzón SUNAT", mensaje)
 
     def closeEvent(self, event):
         if self.buzon_en_curso:
@@ -209,10 +292,16 @@ class SunatWorkspaceView(QWidget):
             ("▤   Cuentas por pagar", 8),
             ("↻   Actualizar sistema", 9),
         ]
+        if self._buzon_habilitado:
+            entries.insert(2, ("▤   Buzón SUNAT", 10))
         for label, index in entries:
             button = QPushButton(label)
+            button.setProperty("pageIndex", index)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(lambda checked=False, page=index: self._show_page(page))
+            if index == 10:
+                button.clicked.connect(self._abrir_buzon)
+            else:
+                button.clicked.connect(lambda checked=False, page=index: self._show_page(page))
             self.nav_buttons.append(button)
             side.addWidget(button)
 
@@ -287,6 +376,8 @@ class SunatWorkspaceView(QWidget):
         self.update_view = UpdateView()
         self.update_view.busy_changed.connect(self._operation_busy_changed)
         self.pages.addWidget(self.update_view)
+        if self._buzon_habilitado:
+            self.pages.addWidget(self._build_buzon_page())
         main.addWidget(self.pages, 1)
 
         root.addWidget(self.sidebar)
@@ -363,14 +454,30 @@ class SunatWorkspaceView(QWidget):
         layout.addStretch()
         return page
 
+    def _build_buzon_page(self):
+        page, layout = self._page_shell("Buzón SUNAT", "Consulta de notificaciones y mensajes de la empresa activa.")
+        panel, contenido = self._panel("Estado de la consulta")
+        self._buzon_estado = QLabel("Consulta pendiente.")
+        self._buzon_estado.setWordWrap(True)
+        self._buzon_estado.setTextFormat(Qt.TextFormat.PlainText)
+        contenido.addWidget(self._buzon_estado)
+        self._buzon_reintentar = QPushButton("Probar con navegador visible")
+        self._buzon_reintentar.setObjectName("primaryButton")
+        self._buzon_reintentar.clicked.connect(self._probar_buzon_visible)
+        self._buzon_reintentar.hide()
+        contenido.addWidget(self._buzon_reintentar)
+        layout.addWidget(panel)
+        layout.addStretch()
+        return page
+
     def _show_page(self, index: int):
         if self.pages.widget(index) in (self.informes_view,self.cobrar_view,self.pagar_view) and self.pages.currentIndex() != index:
             self.pages.widget(index).invalidar()
         if self.pages.widget(index) is self.libro_diario_view and self.pages.currentIndex() != index:
             self.libro_diario_view._cambiar_periodo()
         self.pages.setCurrentIndex(index)
-        for position, button in enumerate(self.nav_buttons):
-            button.setObjectName("navActive" if position == index else "")
+        for button in self.nav_buttons:
+            button.setObjectName("navActive" if button.property("pageIndex") == index else "")
             button.style().unpolish(button)
             button.style().polish(button)
 

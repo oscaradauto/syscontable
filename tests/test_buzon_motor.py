@@ -158,6 +158,41 @@ class MotorTests(unittest.TestCase):
         self.contexto.close.assert_called_once()
         self.assertEqual(self.credenciales.clave_sol, "")
 
+    def test_reset_antes_del_formulario_permite_reintento_explicito_sin_enviar(self):
+        def reset_inicial(*args, **kwargs):
+            kwargs["progreso"]("Abriendo menú SOL")
+            raise RuntimeError("Page.goto net::ERR_CONNECTION_RESET")
+        with patch.object(lab, "conectar_sol", side_effect=reset_inicial):
+            with self.assertRaises(motor.MotorBuzonError) as e:
+                self.ejecutar(conservar_reset_inicial=True)
+        self.assertIn("antes de enviar", str(e.exception))
+        self.assertTrue(e.exception.reintento_visible)
+        self.assertEqual(self.credenciales.clave_sol, "solo-sintetica")
+        self.assertEqual(max(x.porcentaje for x in self.eventos), 20)
+        self.pw.chromium.launch.assert_called_once()
+        self.contexto.close.assert_called_once()
+        self.credenciales.invalidar()
+
+    def test_no_preserva_si_se_alcanzo_el_formulario(self):
+        def reset_despues(*args, **kwargs):
+            kwargs["progreso"]("Formulario reconocido; completando credenciales")
+            raise RuntimeError("net::ERR_CONNECTION_RESET")
+        with patch.object(lab, "conectar_sol", side_effect=reset_despues):
+            with self.assertRaises(motor.MotorBuzonError) as e:
+                self.ejecutar(conservar_reset_inicial=True)
+        self.assertFalse(e.exception.reintento_visible)
+        self.assertEqual(self.credenciales.clave_sol, "")
+
+    def test_reset_en_visible_no_permite_otro_intento(self):
+        def reset_inicial(*args, **kwargs):
+            kwargs["progreso"]("Abriendo menú SOL")
+            raise RuntimeError("net::ERR_CONNECTION_RESET")
+        with patch.object(lab, "conectar_sol", side_effect=reset_inicial):
+            with self.assertRaises(motor.MotorBuzonError) as e:
+                self.ejecutar(conservar_reset_inicial=True, visible=True)
+        self.assertFalse(e.exception.reintento_visible)
+        self.assertEqual(self.credenciales.clave_sol, "")
+
     def test_segunda_bandeja_incompleta_no_llega_a_cien(self):
         with patch.object(lab, "conectar_sol", side_effect=self.conectar), \
              patch.object(lab, "consultar_pagina", side_effect=[

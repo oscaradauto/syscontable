@@ -46,9 +46,10 @@ class ResultadoBuzon:
 class MotorBuzonError(RuntimeError):
     """Solo mensajes seguros definidos en este módulo; sin excepciones originales."""
 
-    def __init__(self, mensaje: str, completadas: int = 0):
+    def __init__(self, mensaje: str, completadas: int = 0, *, reintento_visible: bool = False):
         super().__init__(mensaje)
         self.completadas = completadas
+        self.reintento_visible = reintento_visible
 
 
 class BuzonCancelado(MotorBuzonError):
@@ -176,17 +177,19 @@ def recuperar_bandeja(frame, tipo: int, *, paginas_maximas=lab.MAX_PAGES,
 def consultar_buzon(credenciales: CredencialesBuzon, *, empresa_id: int, ruc: str,
                     navegador: str = "msedge", visible: bool = False,
                     emitir=lambda _: None, cancelado=lambda: False,
-                    _iniciar_playwright=None) -> ResultadoBuzon:
+                    conservar_reset_inicial: bool = False, _iniciar_playwright=None) -> ResultadoBuzon:
     """Ejecutar en un hilo de trabajo; devuelve una foto de las dos bandejas.
 
-    El perfil y todas las referencias del motor a los secretos se descartan
-    al terminar. _iniciar_playwright es un punto de inyección para pruebas
+    El perfil se cierra al terminar. Salvo la devolución explícita por reset
+    previo al formulario, las credenciales se descartan al terminar.
+    _iniciar_playwright es un punto de inyección para pruebas
     sin red, no una opción de la interfaz ni un proveedor alternativo.
     """
     progreso = ProgresoBuzon()
     politica = PoliticaLectura()
     identidad = IdentidadVisor(ruc)
     etapa_actual = "Preparando credenciales"
+    recuperar_sin_envio = False
 
     def informar(mensaje):
         nonlocal etapa_actual
@@ -281,7 +284,24 @@ def consultar_buzon(credenciales: CredencialesBuzon, *, empresa_id: int, ruc: st
         if not progreso.terminado:
             progreso.fallar()
         categoria = lab.categoria_error_navegador(error)
+        # El evento Abriendo menú SOL se emite ANTES de buscar/llenar el
+        # formulario. Solo el reset en ese punto permite devolver la
+        # entrega no usada a la UI para una segunda prueba explícita.
+        # Nunca se conserva después de llenar/enviar credenciales.
+        reset_inicial = (categoria == "ERR_CONNECTION_RESET"
+                         and progreso.completadas == 1
+                         and etapa_actual == "Abriendo menú SOL")
+        recuperar_sin_envio = bool(reset_inicial and conservar_reset_inicial
+                                  and not visible and not cancelado())
+        if reset_inicial:
+            raise MotorBuzonError(
+                "Se interrumpió la conexión de red al abrir el portal SOL "
+                "(ERR_CONNECTION_RESET), antes de enviar las credenciales del Buzón. "
+                "No implica que la clave SOL sea incorrecta. La causa de red no está confirmada.",
+                progreso.completadas, reintento_visible=recuperar_sin_envio,
+            ) from None
         raise MotorBuzonError(f"No se completó la conexión al Buzón. {categoria}. "
                               f"Última etapa: {etapa_actual}.", progreso.completadas) from None
     finally:
-        credenciales.invalidar()
+        if not recuperar_sin_envio:
+            credenciales.invalidar()

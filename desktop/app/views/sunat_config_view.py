@@ -528,15 +528,16 @@ class SunatConfigView(QWidget):
             api_client=self.api,
             on_logout=self._return_to_connection,
             preparacion_buzon=preparacion,
+            buzon_habilitado=self._fase2_buzon,
+            buzon_ruc=ruc,
+            buzon_navegador=os.environ.get("SYSCONTABLE_BUZON_NAVEGADOR", "msedge"),
+            buzon_visible=os.environ.get("SYSCONTABLE_BUZON_VISIBLE") == "1",
         )
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.session_changed.emit(True)
-        if self._fase2_buzon:
-            self.workspace.iniciar_prueba_buzon(
-                ruc, navegador=os.environ.get("SYSCONTABLE_BUZON_NAVEGADOR", "msedge"),
-                visible=os.environ.get("SYSCONTABLE_BUZON_VISIBLE") == "1",
-            )
+        # Buzón es independiente de SIRE. Solo su botón del menú
+        # inicia la operación; conectar SUNAT no abre el visor.
 
     def invalidar_preparacion_buzon(self):
         workspace = getattr(self, "workspace", None)

@@ -232,6 +232,14 @@ class WorkspaceDesktopTests(unittest.TestCase):
              patch.object(QMessageBox, "information") as informacion:
             self._login(view, 7)
             workspace = view.workspace
+            self.assertFalse(workspace.buzon_en_curso)
+            self.assertEqual(workspace.pages.currentIndex(), 0)
+            informacion.assert_not_called()
+            self.assertEqual(entregas, [])
+            boton = next(b for b in workspace.nav_buttons if "Buzón SUNAT" in b.text())
+            boton.click()
+            self.assertEqual(workspace.pages.currentIndex(), 10)
+            self.assertEqual(boton.objectName(), "navActive")
             for _ in range(200):
                 if not workspace.buzon_en_curso:
                     break
@@ -241,11 +249,63 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertEqual(entregas, [(7, "20123456789", "usuario-prueba", "clave-prueba", False)])
         self.assertIsNone(workspace._preparacion_buzon)
         self.assertIsNotNone(workspace.resultado_buzon)
-        self.assertFalse(any("Buzón" in b.text() for b in workspace.nav_buttons))
+        self.assertTrue(any("Buzón" in b.text() for b in workspace.nav_buttons))
         self.assertTrue(workspace.logout_button.isEnabled())
         workspace.logout_button.click()
         self.assertIsNone(workspace.resultado_buzon)
         self.assertFalse(hasattr(view, "workspace"))
+
+    def test_buzon_reset_no_reintenta_hasta_clic_visible(self):
+        from desktop.app.services.buzon_motor import (
+            EventoBuzon, ResultadoBuzon, BandejaBuzon, MotorBuzonError,
+        )
+        self.api.probar_conexion.return_value.update(estado="conectado", vigencia_segundos=3600)
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "1", "SYSCONTABLE_BUZON_FASE2": "1"}):
+            view = self._connection()
+        llamadas = []
+        entregas = []
+        def simular(credenciales, **kwargs):
+            llamadas.append(kwargs["visible"])
+            entregas.append(credenciales)
+            kwargs["emitir"](EventoBuzon(1, 5, "Abriendo menú SOL"))
+            if not kwargs["visible"]:
+                raise MotorBuzonError("ERR_CONNECTION_RESET", 1, reintento_visible=True)
+            return ResultadoBuzon(7, "20123456789", BandejaBuzon(2, (), 1), BandejaBuzon(1, (), 1))
+
+        with patch("desktop.app.services.buzon_worker.consultar_buzon", side_effect=simular), \
+             patch.object(QMessageBox, "warning") as warning, \
+             patch.object(QMessageBox, "information") as informacion:
+            self._login(view, 7)
+            workspace = view.workspace
+            warning.assert_not_called()
+            self.assertEqual(llamadas, [])
+            boton = next(b for b in workspace.nav_buttons if "Buzón SUNAT" in b.text())
+            boton.click()
+            for _ in range(200):
+                if not workspace.buzon_en_curso:
+                    break
+                QTest.qWait(10)
+            self.assertFalse(workspace.buzon_en_curso)
+            warning.assert_called_once()
+            self.assertEqual(llamadas, [False])
+            self.assertIs(workspace._reintento_buzon, entregas[0])
+            self.assertFalse(workspace._buzon_reintentar.isHidden())
+            # Elegir Resumen y volver al Buzón no vuelve a autenticar.
+            workspace.nav_buttons[0].click()
+            boton.click()
+            self.assertEqual(llamadas, [False])
+            workspace._buzon_reintentar.click()
+            for _ in range(200):
+                if not workspace.buzon_en_curso:
+                    break
+                QTest.qWait(10)
+            self.assertFalse(workspace.buzon_en_curso)
+            informacion.assert_called_once()
+            self.assertEqual(llamadas, [False, True])
+            self.assertIs(entregas[0], entregas[1])
+            self.assertEqual(entregas[0].clave_sol, "")
+            self.assertIsNone(workspace._reintento_buzon)
+            self.assertTrue(workspace._buzon_reintentar.isHidden())
 
     def test_workspace_menu_and_session_isolation(self):
         with patch("desktop.app.views.sunat_config_view.SunatApiClient", return_value=self.api), \

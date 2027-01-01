@@ -33,20 +33,40 @@ python -m desktop.main
 ```
 
 Pulsa Conectar SUNAT normalmente con la empresa elegida. Solo en este modo
-de desarrollo, después de la confirmación de SIRE, la aplicación inicia
-automáticamente la prueba Buzón. No pide de nuevo las credenciales.
-Se mostrará una ventana temporal con una barra de avance verificable y
-la terminal informará hitos, conteos y errores sin exponer datos privados.
+de desarrollo, después de la confirmación de SIRE, aparece la opción
+**Buzón SUNAT** en el menú lateral. El ingreso al centro de operaciones
+no inicia ninguna comunicación con el Buzón ni muestra alertas suyas.
+Selecciona Buzón SUNAT para iniciar la consulta. No pide de nuevo las
+credenciales si la preparación temporal sigue vigente.
+Se mostrará una ventana de avance verificable y la terminal informará
+hitos, conteos y errores sin exponer datos privados.
 
-No aparece un módulo nuevo en el menú. Tras la consulta, se cierra el
-perfil del navegador; el resultado completo queda en la memoria de la
-sesión activa del escritorio. No se guarda ni se muestra todavía una
+Tras la consulta se cierra el perfil del navegador; el resultado completo
+queda en la memoria de la sesión activa del escritorio. La pantalla
+muestra el estado y los conteos, sin guardar ni mostrar todavía una
 lista de asuntos. La próxima fase implementará su visualización.
+Volver al módulo no provoca otra autenticación automática.
 
-Si el modo invisible devuelve un error de conexión o una validación que
-requiere intervención, no se reintenta automáticamente ni se ignoran
-las protecciones de SUNAT. Para una prueba explícita en ventana oficial,
-sal de la aplicación y reiníciala con:
+## Diagnóstico de ERR_CONNECTION_RESET
+
+El fallo observado al 20%, en «Abriendo menú SOL», significa que se
+interrumpió el transporte al portal oficial antes de llegar al formulario
+SOL del Buzón. No demuestra credenciales erróneas ni un fallo del backend
+local o de SIRE. La causa concreta (red, intermediario o servidor) no está
+confirmada. No se reintenta automáticamente ni se ignoran protecciones.
+
+Solo ante ese reset exacto **antes de llenar el formulario** en modo
+invisible, y mientras siga vigente el plazo original de preparación,
+se ofrece **Probar con navegador visible** en la pantalla del Buzón.
+Es un único intento adicional explícito; no se prolonga el plazo original
+de 15 minutos, no se copia la clave ni se repite un envío de credenciales.
+Cancelar, salir, cambiar de empresa o vencer el plazo elimina la entrega.
+Si la prueba ya llegó al formulario, utilizó una ventana visible o se
+agotó el plazo, hay que volver a Conexión SUNAT para una nueva consulta.
+La sesión SIRE no se interrumpe por el error del Buzón.
+
+También puedes configurar explícitamente el modo visible desde el inicio
+del laboratorio (solo se abrirá al seleccionar Buzón SUNAT):
 
 ```powershell
 $env:SYSCONTABLE_BUZON_VISIBLE = "1"
