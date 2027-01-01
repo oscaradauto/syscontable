@@ -7,7 +7,7 @@ from zipfile import ZipFile
 import unittest
 
 from desktop.app.services.sire_conceptos import (
-    leer_comprobante_xml, analizar_xml_archivos, aplicar_conceptos,
+    leer_comprobante_xml, analizar_xml_archivos, aplicar_conceptos, estado_concepto,
 )
 from desktop.app.services.sire_descarga import preparar_consulta
 from tests.test_sire_conciliacion_service import txt, RUC, PERIODO, TICKET, PROVEEDOR
@@ -97,6 +97,9 @@ class ConceptosSireTests(unittest.TestCase):
         self.assertEqual((r.repetidos, r.conflictos, r.ajenos), (1, 1, 1))
         self.assertEqual(r.conceptos, {})
         self.assertTrue(all(not d["concepto"] for d in q.documentos))
+        aplicar_conceptos(q, r)
+        self.assertEqual(estado_concepto(q.documentos[0]), "CONFLICTO")
+        self.assertEqual(estado_concepto(q.documentos[1]), "PENDIENTE")
 
     def test_notas_y_xml_vacio_invalido_o_con_dtd(self):
         for tipo in ("07", "08"):
@@ -111,3 +114,19 @@ class ConceptosSireTests(unittest.TestCase):
             p.write_bytes(paquete(("sin.xml", xml_cpe(descripciones=())), ("invalido.xml", b"<XML/>")))
             r = analizar_xml_archivos(q, [p])
         self.assertEqual((r.sin_descripcion, r.invalidos, r.conceptos), (1, 1, {}))
+
+
+    def test_distingue_xml_pendiente_de_xml_sin_descripcion(self):
+        q = self.consulta("rce", paquete(("propuesta.txt", txt("rce")+txt("rce", numero="2"))))
+        self.assertIn("No se encontraron XML de comprobantes", q.aviso_xml)
+        self.assertTrue(all(estado_concepto(d) == "PENDIENTE" for d in q.documentos))
+        with TemporaryDirectory() as folder:
+            p = Path(folder)/"sin.xml"
+            p.write_bytes(xml_cpe(descripciones=()))
+            aplicar_conceptos(q, analizar_xml_archivos(q, [p]))
+            self.assertEqual(estado_concepto(q.documentos[0]), "SIN_DESCRIPCION")
+            self.assertEqual(estado_concepto(q.documentos[1]), "PENDIENTE")
+            p.write_bytes(xml_cpe(descripciones=("Servicio",)))
+            aplicar_conceptos(q, analizar_xml_archivos(q, [p]))
+            self.assertEqual(estado_concepto(q.documentos[0]), "VINCULADO")
+            self.assertEqual(q.documentos[0]["concepto"], "Servicio")

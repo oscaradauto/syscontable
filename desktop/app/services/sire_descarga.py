@@ -173,6 +173,8 @@ def preparar_consulta(libro, periodo, ruc, origen, ticket, paquete=None, nombre=
             aplicar_conceptos(consulta, resultado)
             if resultado.xml_leidos or resultado.invalidos:
                 consulta.aviso_xml = resultado.resumen()
+            else:
+                consulta.aviso_xml = "No se encontraron XML de comprobantes en la descarga SIRE."
         except ValueError as exc:
             consulta.aviso_xml = "No se pudieron procesar los XML del ZIP: " + str(exc)
     return consulta

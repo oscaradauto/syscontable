@@ -302,7 +302,9 @@ class DesktopTests(unittest.TestCase):
         try:
             self.assertEqual(dialog.table.horizontalHeader().visualIndex(COL_CONCEPTO), 7)
             self.assertEqual(dialog.table.rowCount(), 150)
-            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "Sin descripción XML")
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "XML pendiente")
+            self.assertIn("300 por completar", dialog.xml_info.text())
+            self.assertIn("No se encontraron XML", dialog.xml_info.text())
             self.assertFalse(dialog.asignar_button.isEnabled())
             self.assertTrue(dialog.xml_button.isEnabled())
             dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)

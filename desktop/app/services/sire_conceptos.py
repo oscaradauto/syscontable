@@ -103,8 +103,12 @@ class ResultadoConceptos:
     sin_descripcion: int = 0
     repetidos: int = 0
     conflictos: int = 0
+    filas_sin_descripcion: set = field(default_factory=set)
+    filas_en_conflicto: set = field(default_factory=set)
 
     def resumen(self):
+        if not self.xml_leidos and not self.invalidos:
+            return "No se encontraron archivos XML de comprobantes."
         return (f"{len(self.conceptos)} conceptos vinculados · {self.xml_leidos} XML revisados"
                 f" · {self.ajenos} sin coincidencia · {self.sin_descripcion} sin descripción"
                 f" · {self.invalidos} no reconocidos · {self.repetidos} repetidos"
@@ -185,15 +189,17 @@ def _analizar(consulta, origenes):
         if len(opciones) != 1:
             resultado.ajenos += 1
             return
+        i = opciones[0][0]
         if not concepto:
             resultado.sin_descripcion += 1
+            resultado.filas_sin_descripcion.add(i)
             return
-        i = opciones[0][0]
         anterior = resultado.conceptos.get(i) or consulta.documentos[i].get("concepto") or ""
         if i in conflictos:
             resultado.conflictos += 1
         elif anterior and anterior != concepto:
             conflictos.add(i)
+            resultado.filas_en_conflicto.add(i)
             resultado.conceptos.pop(i, None)
             resultado.conflictos += 1
         elif anterior == concepto:
@@ -238,5 +244,21 @@ def analizar_xml_paquete(consulta):
 
 
 def aplicar_conceptos(consulta, resultado):
+    for i in resultado.filas_sin_descripcion:
+        fila = consulta.documentos[i]
+        if not fila.get("concepto") and fila.get("concepto_estado") != "CONFLICTO":
+            fila["concepto_estado"] = "SIN_DESCRIPCION"
+    for i in resultado.filas_en_conflicto:
+        fila = consulta.documentos[i]
+        if not fila.get("concepto"):
+            fila["concepto_estado"] = "CONFLICTO"
     for i, concepto in resultado.conceptos.items():
         consulta.documentos[i]["concepto"] = concepto
+        consulta.documentos[i].pop("concepto_estado", None)
+
+
+def estado_concepto(fila):
+    """Distingue un XML todavía no vinculado de uno leído sin descripción."""
+    if fila.get("concepto"):
+        return "VINCULADO"
+    return fila.get("concepto_estado") or "PENDIENTE"

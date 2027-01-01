@@ -16,7 +16,7 @@ from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_exc
 
 from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
 from desktop.app.services.sunat_api_client import SunatApiError
-from desktop.app.services.sire_conceptos import analizar_xml_archivos, aplicar_conceptos
+from desktop.app.services.sire_conceptos import analizar_xml_archivos, aplicar_conceptos, estado_concepto
 from desktop.app.views.plan_contable_view import abrir_plan_contable
 from desktop.app.views.sire_import_dialog import SireImportDialog
 
@@ -365,7 +365,7 @@ class SireConsultaDialog(QDialog):
         self.xml_info.setVisible(normalizado)
         self.xml_button.setEnabled(normalizado and total > 0 and not self._task)
         con_concepto = sum(bool(d.get("concepto")) for d in self.consulta.documentos or [])
-        self.xml_info.setText(f"Conceptos XML: {con_concepto} de {total} · {total-con_concepto} sin descripción XML"
+        self.xml_info.setText(f"Conceptos XML: {con_concepto} de {total} · {total-con_concepto} por completar"
                               + (" · " + self.consulta.aviso_xml if self.consulta.aviso_xml else ""))
         self.seleccionar_todos.setEnabled(normalizado and total > 0 and not self._task)
         self.seleccionar_todos.blockSignals(True)
@@ -544,14 +544,20 @@ class SireConsultaDialog(QDialog):
             for i, valor in enumerate(valores, int(normalizado)):
                 item = QTableWidgetItem("" if valor is None else str(valor))
                 if normalizado and i == COL_CONCEPTO and not valor:
-                    item.setText("Sin descripción XML")
+                    item.setText({
+                        "SIN_DESCRIPCION": "XML sin descripción",
+                        "CONFLICTO": "XML en conflicto",
+                    }.get(estado_concepto(fila), "XML pendiente"))
                     item.setForeground(QColor("#aebdcb"))
                 if normalizado and fila.get("observaciones"):
                     item.setBackground(QColor(REVIEW_BG))
                     item.setForeground(QColor(REVIEW_TEXT))
                     item.setToolTip("<qt>" + escape(" | ".join(fila["observaciones"])) + "</qt>")
                 if normalizado and i == COL_CONCEPTO:
-                    item.setToolTip("<qt>" + escape(str(valor or "Carga el XML original del comprobante para obtener la descripción de los ítems.")) +
+                    item.setToolTip("<qt>" + escape(str(valor or {
+                        "SIN_DESCRIPCION": "Se encontró un XML del comprobante, pero sus ítems no tienen descripción.",
+                        "CONFLICTO": "Se encontraron XML con descripciones distintas para el mismo comprobante. Verifica el original.",
+                    }.get(estado_concepto(fila), "No se ha vinculado el XML original. Cárgalo para obtener la descripción de los ítems."))) +
                                     ("<br>" + escape(" | ".join(fila["observaciones"])) if fila.get("observaciones") else "") + "</qt>")
                 self.table.setItem(j, i, item)
         if normalizado:
