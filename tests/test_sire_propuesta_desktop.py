@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import QThreadPool, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -184,8 +184,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(self.api.method_calls), 2)
 
     def test_cuenta_individual_y_masiva_en_propuesta_y_presentado(self):
-        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
-        from desktop.app.services.sire_descarga import preparar_consulta, CAMPOS
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, COL_CUENTA
+        from desktop.app.services.sire_descarga import preparar_consulta
         from PySide6.QtWidgets import QDialog, QMessageBox
         for libro, origen in (("rvie", "PROPUESTA NO PRESENTADA"), ("rce", "REGISTRO PRESENTADO")):
             consulta = preparar_consulta(libro, PERIODO, RUC, origen, TICKET,
@@ -196,10 +196,10 @@ class DesktopTests(unittest.TestCase):
             self.api.consultar_clasificaciones.return_value = base
             dialog = SireConsultaDialog(consulta, self.view, api=self.api, empresa_id=7)
             dialog.show()
-            self.assertEqual(dialog.table.horizontalHeader().visualIndex(CAMPOS.index("cuenta_contable")), 5)
+            self.assertEqual(dialog.table.horizontalHeader().visualIndex(COL_CUENTA), 6)
             self.assertFalse(dialog.contabilizar_button.isEnabled())
             with patch.object(dialog, "_asignar") as asignar:
-                dialog._detalle(dialog.table.item(0, CAMPOS.index("cuenta_contable")))
+                dialog._detalle(dialog.table.item(0, COL_CUENTA))
                 asignar.assert_called_once_with([0])
                 asignar.reset_mock()
                 dialog.asignar_todos.click()
@@ -277,6 +277,77 @@ class DesktopTests(unittest.TestCase):
             dialog.return_value.exec.assert_called_once()
         self.api.consultar_propuesta_sire.assert_not_called()
         self.api.ejecutar_operacion_sire.assert_not_called()
+
+    def test_seleccion_300_filas_y_concepto_individual_masivo(self):
+        from desktop.app.services.sire_descarga import preparar_consulta, guardar_excel, CAMPOS
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, COL_CONCEPTO
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from openpyxl import load_workbook
+        data = b"".join(txt("rce", numero=str(i + 1)) for i in range(300))
+        consulta = preparar_consulta("rce", PERIODO, RUC, "PROPUESTA NO PRESENTADA", TICKET, zip_txt(data))
+        base = {"ruc": RUC, "periodo": PERIODO, "libro": "rce",
+                "cuentas": [{"codigo": "6011", "nombre": "Mercaderías", "activa": True, "imputable": True}],
+                "clasificaciones": []}
+        self.api.consultar_clasificaciones.return_value = base
+        dialog = SireConsultaDialog(consulta, self.view, api=self.api, empresa_id=7)
+        dialog.show()
+        try:
+            self.assertEqual(dialog.table.horizontalHeader().visualIndex(COL_CONCEPTO), 7)
+            self.assertEqual(dialog.table.rowCount(), 150)
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "")
+            self.assertFalse(dialog.asignar_button.isEnabled())
+            self.assertFalse(dialog.concepto_button.isEnabled())
+            dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(dialog.seleccionar_todos.checkState(), Qt.CheckState.PartiallyChecked)
+            dialog.next.click()
+            dialog.table.item(149, 0).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(dialog._filas_seleccionadas(), [0, 299])
+            self.assertEqual(dialog._seleccion_importacion(), {1, 300})
+            with patch.object(dialog, "_asignar") as asignar:
+                dialog.asignar_button.click()
+                asignar.assert_called_once_with([0, 299])
+            with patch.object(QInputDialog, "getText", return_value=("Compra de insumos", True)), \
+                 patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                dialog.concepto_button.click()
+            self.assertEqual(consulta.documentos[0]["concepto"], "Compra de insumos")
+            self.assertEqual(consulta.documentos[299]["concepto"], "Compra de insumos")
+            self.assertEqual(consulta.documentos[1]["concepto"], "")
+            dialog.previous.click()
+            self.assertEqual(dialog.table.item(0, 0).checkState(), Qt.CheckState.Checked)
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "Compra de insumos")
+            with patch.object(QInputDialog, "getText", return_value=("=1+1", True)):
+                dialog._detalle(dialog.table.item(0, COL_CONCEPTO))
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "=1+1")
+            dialog.seleccionar_todos.click()
+            self.assertEqual(len(dialog._filas_seleccionadas()), 300)
+            self.assertIn("300 de 300", dialog.seleccion_info.text())
+            dialog.next.click()
+            self.assertEqual(dialog.table.item(149, 0).checkState(), Qt.CheckState.Checked)
+            dialog.selector.setCurrentIndex(1)
+            self.assertTrue(dialog.seleccionar_todos.isHidden())
+            self.assertEqual(dialog._filas_seleccionadas(), [])
+            dialog.selector.setCurrentIndex(0)
+            self.assertEqual(len(dialog._filas_seleccionadas()), 300)
+            dialog.seleccionar_todos.click()
+            self.assertEqual(dialog._filas_seleccionadas(), [])
+            with TemporaryDirectory() as folder:
+                path = Path(folder) / "consulta.xlsx"
+                guardar_excel(path, consulta)
+                wb = load_workbook(path, read_only=True)
+                try:
+                    cell = wb["Comprobantes"].cell(2, CAMPOS.index("concepto") + 1)
+                    self.assertEqual(cell.value, "=1+1")
+                    self.assertEqual(cell.data_type, "s")
+                finally:
+                    wb.close()
+            self.api.asignar_cuenta.assert_not_called()
+            self.api.ejecutar_operacion_sire.assert_not_called()
+        finally:
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                dialog.close()
+            dialog.deleteLater()
 
     def test_vista_sire_resalta_filas_con_observaciones(self):
         from desktop.app.services.sire_descarga import preparar_consulta

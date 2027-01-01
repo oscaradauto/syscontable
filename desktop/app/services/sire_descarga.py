@@ -12,9 +12,9 @@ IMPORTE = re.compile(r"[+-]?\s*\d{1,12}(?:\.\d{1,2})?")
 
 ENCABEZADOS = ("CAR SUNAT", "Fecha emisión", "Tipo CP", "Serie", "Número", "Número final",
                "Tipo doc. contraparte", "Documento contraparte", "Razón social contraparte",
-               "Moneda documento", "Base gravada", "IGV", "Total archivo", "Cuenta contable", "Observaciones")
+               "Moneda documento", "Base gravada", "IGV", "Total archivo", "Cuenta contable", "Observaciones", "Concepto")
 CAMPOS = ("car", "fecha_emision", "tipo", "serie", "numero", "numero_final", "tipo_documento",
-          "contraparte", "razon_social", "moneda", "base", "igv", "total", "cuenta_contable", "observaciones")
+          "contraparte", "razon_social", "moneda", "base", "igv", "total", "cuenta_contable", "observaciones", "concepto")
 
 
 @dataclass
@@ -97,7 +97,7 @@ def _documento(fila, libro, periodo, ruc):
         obs.append("Revisar diferencia entre componentes y total informado.")
     return dict(zip(CAMPOS, (c[3], _fecha(c[4]), c[6], c[7], c[8 if venta else 9],
                              c[9 if venta else 10], c[10 if venta else 11], c[11 if venta else 12],
-                             c[12 if venta else 13], moneda, base, igv, total, "", obs)))
+                             c[12 if venta else 13], moneda, base, igv, total, "", obs, "")))
 
 
 def _observar(docs, libro):
@@ -247,6 +247,7 @@ def guardar_excel(path, consulta):
                      ("TXT originales", len(consulta.archivos)),
                      ("Comprobantes interpretados", len(consulta.documentos) if consulta.documentos is not None else "No disponible"),
                      ("Aviso", consulta.aviso), ("Cuenta contable", "Clasificación local recuperada de MySQL; editar el Excel no actualiza la base." if consulta.clasificaciones_consultadas else "No se consultaron las clasificaciones de MySQL; los campos vacíos no certifican ausencia de cuenta."),
+                     ("Concepto", "Anotación manual de la consulta; no es descripción certificada de SUNAT ni se guarda en MySQL."),
                      ("Alcance", "Importes informativos del archivo, sin conversión ni certificación fiscal. Incluyen duplicados si existen.")):
             append(ws, (k, v))
         if consulta.documentos is not None:
@@ -254,7 +255,7 @@ def guardar_excel(path, consulta):
                         "Sin base", "Sin IGV", "Sin total"), True)
             for moneda, grupo in resumen_totales(consulta):
                 append(ws, (moneda, grupo[0], *(grupo[i] if grupo[i+3] < grupo[0] else None for i in range(1, 4)), *grupo[4:]))
-            ds = hoja("Comprobantes", ENCABEZADOS, (30, 16, 12, 14, 20, 17, 18, 22, 42, 18, 18, 18, 20, 20, 65), len(consulta.documentos))
+            ds = hoja("Comprobantes", ENCABEZADOS, (30, 16, 12, 14, 20, 17, 18, 22, 42, 18, 18, 18, 20, 20, 65, 44), len(consulta.documentos))
             for d in consulta.documentos:
                 append(ds, (" | ".join(d[k]) if k == "observaciones" else d.get(k) for k in CAMPOS))
         for i, archivo in enumerate(consulta.archivos, 1):

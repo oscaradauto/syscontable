@@ -5,9 +5,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QDialogButtonBox
 from openpyxl import load_workbook
-from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, _ElegirCuenta
+from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, _ElegirCuenta, COL_CUENTA
 from desktop.app.views.plan_contable_view import PlanContableView
 from desktop.app.services.sire_descarga import preparar_consulta, guardar_excel
 from desktop.app.services.sunat_api_client import SunatApiError
@@ -71,7 +72,7 @@ class PlanDesktopTests(unittest.TestCase):
     def test_asignar_y_recuperar_en_excel(self):
         dialog = self.dialog()
         self.assertFalse(dialog.asignar_button.isEnabled())
-        dialog.table.selectRow(0)
+        dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
         self.assertTrue(dialog.asignar_button.isEnabled())
         documento = {"tipo": "01", "serie": "F001", "numero": "1", "tipo_documento": "6", "contraparte": "20987654321"}
         self.api.asignar_cuenta.return_value = self.result([dict(documento, cuenta="6011")])
@@ -83,7 +84,7 @@ class PlanDesktopTests(unittest.TestCase):
             dialog.asignar_button.click()
         self.api.asignar_cuenta.assert_called_once_with(7, "rce", PERIODO, [documento], "6011")
         self.assertEqual(dialog.consulta.documentos[0]["cuenta_contable"], "6011")
-        self.assertEqual(dialog.table.item(0, 13).text(), "6011")
+        self.assertEqual(dialog.table.item(0, COL_CUENTA).text(), "6011")
         self.api.consultar_clasificaciones.return_value = self.result([dict(documento, cuenta="6011")])
         nuevo = self.dialog()
         self.assertEqual(nuevo.consulta.documentos[0]["cuenta_contable"], "6011")
@@ -100,12 +101,12 @@ class PlanDesktopTests(unittest.TestCase):
 
     def test_sin_datos_validos_no_permite_asignar_pero_exporta(self):
         d = self.dialog(txt("rce")+txt("rce"))
-        d.table.selectRow(0)
+        d.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
         self.assertFalse(d.asignar_button.isEnabled())
         self.assertTrue(d.excel_button.isEnabled())
         self.api.consultar_clasificaciones.return_value = self.result(ruc="20111111111")
         d2 = self.dialog()
-        d2.table.selectRow(0)
+        d2.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
         self.assertFalse(d2.asignar_button.isEnabled())
         self.assertIn("No se pudieron consultar", d2.message.text())
         self.api.consultar_clasificaciones.side_effect = SunatApiError("Sin conexión")

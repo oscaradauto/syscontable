@@ -30,10 +30,11 @@ class _Task(QRunnable):
 
 
 class SireImportDialog(QDialog):
-    def __init__(self, consulta, api, empresa_id, parent=None, *, contabilizar=False):
+    def __init__(self, consulta, api, empresa_id, parent=None, *, contabilizar=False, seleccion_previa=None):
         super().__init__(parent)
         self.consulta, self.api, self.empresa_id = consulta, api, empresa_id
         self.contabilizar = contabilizar
+        self._seleccion_previa = set(seleccion_previa or ())
         self.comprobante_ids = set()
         self._existentes = set()
         self.filas, self.seleccion, self.huella = [], set(), None
@@ -185,6 +186,10 @@ class SireImportDialog(QDialog):
             nuevos = result["nuevos"]
             existentes = sum(f["estado"] == "YA_REGISTRADO" for f in self.filas)
             self.message.setText(f"{nuevos} nuevos · {existentes} registrados · {len(self.filas)-nuevos-existentes} para revisar. Selecciona los que desees guardar.")
+            if self._seleccion_previa:
+                self.seleccion = {f["fila"] for f in self.filas if f["fila"] in self._seleccion_previa and self._elegible(f)}
+                self.message.setText(self.message.text() + f" {len(self.seleccion)} aptos de la selección anterior; "
+                                     f"{len(self._seleccion_previa)-len(self.seleccion)} no aptos para esta operación.")
         self._render()
 
     def _save(self):

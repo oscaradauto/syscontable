@@ -97,6 +97,24 @@ class DiarioDesktopTests(unittest.TestCase):
         self.assertEqual(d.comprobante_ids, {10, 11})
         self.api.importar_consulta_sire.assert_called_once_with(7, c, huella="a"*64, seleccion=[2])
 
+    def test_importacion_respeta_seleccion_previa_sin_marcar_filas_no_aptas(self):
+        from desktop.app.views.sire_import_dialog import SireImportDialog
+        c = SimpleNamespace(libro="rvie", periodo="202612", ruc="20111111111")
+        d = SireImportDialog(c, self.api, 7, contabilizar=True, seleccion_previa={1, 3})
+        self.widgets.append(d)
+        comun = dict(tipo="01", serie="F001", contraparte="20987654321",
+                     fecha="15/12/2026", total="118", detalle="")
+        filas = [dict(comun, fila=1, numero="1", estado="NUEVO"),
+                 dict(comun, fila=2, numero="2", estado="NUEVO"),
+                 dict(comun, fila=3, numero="3", estado="REVISAR")]
+        d.soles.setChecked(True)
+        d._preview_done({"filas": filas, "huella": "a"*64, "nuevos": 2}, "")
+        self.assertEqual(d.seleccion, {1})
+        self.assertIn("1 no aptos", d.message.text())
+        self.api.importar_consulta_sire.assert_not_called()
+        d.all.click()
+        self.assertEqual(d.seleccion, {1, 2})
+
     def test_desde_sire_limita_asientos_a_ids_seleccionados(self):
         respuesta = self.api.preparar_diario.return_value
         respuesta["filas"].append(dict(respuesta["filas"][0], comprobante_id=11, numero="999"))
