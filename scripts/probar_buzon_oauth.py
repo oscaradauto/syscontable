@@ -1,8 +1,10 @@
 """Prueba aislada de OAuth SUNAT para el permiso controlmsg.
 
 El scope es una hipotesis de investigacion, no una API de buzon documentada.
-No se consulta el buzon ni se guardan credenciales o tokens.
+Por defecto solo se solicita el token. --probar-ruta habilita un GET
+a la ruta candidata, sin detalles ni adjuntos. Nada se guarda.
 """
+import argparse
 import base64
 from getpass import GetPassWarning, getpass
 import json
@@ -13,6 +15,8 @@ import warnings
 import requests
 
 SCOPE_EXPERIMENTAL = "https://api.sunat.gob.pe/v1/contribuyente/controlmsg"
+RUTA_CANDIDATA = SCOPE_EXPERIMENTAL
+MAX_RESPUESTA = 256 * 1024
 TOKEN_BASE = "https://api-seguridad.sunat.gob.pe/v1/clientessol"
 ERRORES_OAUTH = {
     "invalid_scope", "invalid_client", "invalid_grant", "unauthorized_client",
@@ -82,10 +86,79 @@ def informar_respuesta(respuesta):
     return 1
 
 
-def main():
-    print("Laboratorio OAuth SUNAT: solo una solicitud al servidor oficial de token.")
+def diagnosticar_ruta(token):
+    """Una sola consulta GET a la ruta candidata; nunca imprime el contenido."""
+    print("\nEtapa 2: comprobando ruta candidata GET (no documentada).")
+    print("Ruta:", RUTA_CANDIDATA)
+    # Sesion nueva: solo se envia el Bearer, sin cookies ni Clave SOL.
+    with requests.Session() as sesion:
+        with sesion.get(RUTA_CANDIDATA,
+                        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                        timeout=(10, 30), allow_redirects=False, verify=True,
+                        stream=True) as respuesta:
+            estado = respuesta.status_code
+            print("HTTP ruta:", estado)
+            if 300 <= estado < 400:
+                print("Redireccion no seguida.")
+                return 1
+            avisos = {
+                400: "Solicitud no aceptada; contrato de la API desconocido.",
+                401: "Token no aceptado por esta ruta.",
+                403: "Acceso denegado; no se intentaran alternativas.",
+                404: "Ruta no encontrada; no demuestra que controlmsg no exista.",
+                405: "GET no admitido; hace falta el metodo oficial.",
+                429: "Limite de peticiones; no se reintentara.",
+            }
+            if estado != 200:
+                print(avisos.get(estado, "Respuesta no exitosa; no se reintentara."))
+                return 1
+            tipo = respuesta.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            es_json = tipo == "application/json" or tipo.endswith("+json")
+            print("Tipo de respuesta:", "JSON" if es_json else "Otro/no informado")
+            if not es_json:
+                print("HTTP 200 sin JSON declarado; no confirma acceso al buzon.")
+                return 1
+            cuerpo = bytearray()
+            for bloque in respuesta.iter_content(chunk_size=8192):
+                if len(cuerpo) + len(bloque) > MAX_RESPUESTA:
+                    print("Respuesta supera limite de diagnostico. No se muestra contenido.")
+                    return 1
+                cuerpo.extend(bloque)
+            try:
+                datos = json.loads(cuerpo)
+            except (ValueError, UnicodeError):
+                print("JSON invalido.")
+                return 1
+            if isinstance(datos, list):
+                print("Estructura JSON: lista.")
+                print("Elementos en la lista:", len(datos))
+            elif isinstance(datos, dict):
+                print("Estructura JSON: objeto.")
+                # No imprimir claves arbitrarias, mensajes ni valores privados.
+                for campo in ("rows", "records", "data", "mensajes", "notificaciones",
+                              "total", "error", "errors", "message", "success"):
+                    if campo in datos:
+                        valor = datos[campo]
+                        print(f"Campo conocido {campo}: presente."
+                              + (f" Elementos: {len(valor)}." if isinstance(valor, list) else ""))
+            else:
+                print("Estructura JSON: escalar.")
+            print("HTTP 200 con JSON no prueba por si solo que sea el buzon.")
+            return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Laboratorio de OAuth para controlmsg.")
+    parser.add_argument("--probar-ruta", action="store_true",
+                        help="Tras obtener token, prueba solo GET a la ruta candidata.")
+    args = parser.parse_args(argv)
+    print("Laboratorio OAuth SUNAT: una solicitud al servidor oficial de token.")
     print("Scope experimental (no documentado para Buzon):", SCOPE_EXPERIMENTAL)
-    print("No guarda datos ni consulta mensajes; no requiere navegador.")
+    if args.probar_ruta:
+        print("Tras el token: un GET experimental a la ruta candidata; sin detalles ni adjuntos.")
+    else:
+        print("Solo autenticacion; sin consulta al buzon.")
+    print("No guarda datos ni requiere navegador.")
     try:
         ruc = input("RUC de la empresa: ").strip()
         usuario = input("Usuario SOL: ").strip()
@@ -110,15 +183,23 @@ def main():
         "username": ruc + usuario,
         "password": clave,
     }
+    token = None
     try:
         # TLS verificado, sin reintentos automaticos ni redirecciones.
         with requests.Session() as sesion:
             respuesta = sesion.post(url, data=payload, timeout=(10, 30),
                                     allow_redirects=False, verify=True)
             try:
-                return informar_respuesta(respuesta)
+                resultado = informar_respuesta(respuesta)
+                if resultado == 0 and args.probar_ruta:
+                    token = respuesta.json()["access_token"]
             finally:
                 respuesta.close()
+        payload.clear()
+        clave = secret = ""
+        if token:
+            return diagnosticar_ruta(token)
+        return resultado
     except requests.exceptions.Timeout:
         print("SUNAT no respondio dentro del tiempo de espera.")
     except requests.exceptions.SSLError:
@@ -131,6 +212,7 @@ def main():
     finally:
         payload.clear()
         clave = secret = ""
+        token = None
     return 1
 
 
