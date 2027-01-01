@@ -75,6 +75,49 @@ class BuzonLabTests(unittest.TestCase):
         lab._navegar_portal(page, lab.MENU_URL, visible=False)
         page.goto.assert_called_once_with(lab.MENU_URL, wait_until="commit", timeout=45000)
 
+    def test_metodo_no_se_reconoce_en_origen_ajeno_o_sin_dos_opciones(self):
+        frame = Mock(url="https://api-seguridad.sunat.gob.pe.ejemplo.invalid/login")
+        page = Mock(frames=[frame])
+        self.assertIsNone(lab._metodo_autenticacion(page))
+        frame.get_by_text.assert_not_called()
+        frame.url = f"https://{lab.LOGIN_HOST}/login"
+        # Título presente, opción con código ausente, opción sin código presente.
+        with patch.object(lab, "_unico_visible", side_effect=[Mock(), None, Mock()]):
+            self.assertIsNone(lab._metodo_autenticacion(page))
+        frame.get_by_role.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "Playwright opcional")
+    def test_seleccion_default_una_vez_y_opcion_segura_manual(self):
+        frame = Mock(url=f"https://{lab.LOGIN_HOST}/login")
+        control = Mock()
+        control.is_enabled.return_value = True
+        page = Mock()
+        etapa = Mock()
+
+        def iterar(condicion, *_):
+            for _ in range(3):
+                if condicion():
+                    return True
+            return None
+
+        with patch.object(lab, "_esperar", side_effect=iterar), \
+             patch.object(lab, "_metodo_autenticacion", side_effect=[(frame, control), (frame, control), None]), \
+             patch.object(lab, "_menu_autenticado", return_value=True):
+            self.assertTrue(lab._esperar_menu_sol(page, visible=True, preferir_sin_codigo=True, etapa=etapa))
+        control.click.assert_called_once_with(timeout=10000, no_wait_after=True)
+        control.reset_mock()
+        with patch.object(lab, "_esperar", side_effect=iterar), \
+             patch.object(lab, "_metodo_autenticacion", side_effect=[(frame, control), (frame, control), None]), \
+             patch.object(lab, "_menu_autenticado", return_value=True):
+            self.assertTrue(lab._esperar_menu_sol(page, visible=True, preferir_sin_codigo=False, etapa=etapa))
+        control.click.assert_not_called()
+        control.is_enabled.return_value = False
+        with patch.object(lab, "_esperar", side_effect=iterar), \
+             patch.object(lab, "_metodo_autenticacion", return_value=(frame, control)), \
+             patch.object(lab, "_menu_autenticado", return_value=False):
+            self.assertFalse(lab._esperar_menu_sol(page, visible=True, preferir_sin_codigo=True, etapa=etapa))
+        control.click.assert_not_called()
+
     @patch.object(lab, "sleep")
     def test_paginacion_acotada_se_detiene_en_repeticion(self, _):
         def fake(frame, tipo, pagina):
@@ -91,17 +134,31 @@ class BuzonBrowserOfflineTests(unittest.TestCase):
         fake_ruc = "20999999999"
         seen = []
         logged_in = False
+        metodo_pendiente = False
+        elecciones = []
         # Interceptar absolutamente todo tráfico: este test nunca llama a SUNAT.
         def mock_portal(route):
-            nonlocal logged_in
+            nonlocal logged_in, metodo_pendiente
             req = route.request
             p = urlsplit(req.url)
             seen.append((p.hostname, p.path, req.method))
             response = ""
             if p.hostname == lab.MENU_HOST and p.path == lab.MENU_PATH:
                 if req.method == "POST":
-                    logged_in = True
-                if not logged_in:
+                    formulario = parse_qs(req.post_data or "")
+                    if formulario.get("metodo") == ["sin"] and metodo_pendiente:
+                        elecciones.append("sin")
+                        logged_in = True
+                        metodo_pendiente = False
+                    elif formulario.get("ruc") == [fake_ruc]:
+                        metodo_pendiente = True
+                if metodo_pendiente:
+                    response = f'''<h1>Método de Autenticación</h1>
+                    <form method="POST" action="{lab.MENU_URL}">
+                    <button name="metodo" value="con"><span>Continuar con código seguro</span><small>Mayor protección</small></button>
+                    <button name="metodo" value="sin"><span>Continuar sin código</span><small>Acceso directo</small></button>
+                    </form>'''
+                elif not logged_in:
                     response = f'<script>location.replace("https://{lab.LOGIN_HOST}/login")</script>'
                 elif "exe=buzon" in p.query:
                     response = f'<iframe src="https://{lab.BUZON_HOST}{lab.BUZON_ROOT}visor/"></iframe>'
@@ -136,6 +193,8 @@ class BuzonBrowserOfflineTests(unittest.TestCase):
                 frame, identity = lab.conectar_sol(context.new_page(), fake_ruc, "FICTICIO", "solo-prueba-sintetica", progreso=etapas.append)
                 self.assertIn("Enviando credenciales una sola vez", etapas)
                 self.assertIn("Abriendo visor del buzón con barrera de lectura", etapas)
+                self.assertIn("Seleccionando Continuar sin código (opción ofrecida por SUNAT)", etapas)
+                self.assertEqual(elecciones, ["sin"])
                 self.assertTrue(identity)
                 resultados = lab.consultar_bandejas(frame)
                 self.assertEqual([r.tipo for r in resultados], [2, 1])

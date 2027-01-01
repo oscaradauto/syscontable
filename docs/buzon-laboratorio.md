@@ -24,7 +24,11 @@ si solo vas a compartir el resultado de conexión y los conteos.
 
 Edge instalado se usa por defecto, sin descargar otro navegador. Si se requiere
 una comprobación manual, prueba con `--visible` y completa el desafío normal en
-el portal oficial; no se intenta eludirlo. Si usas Chrome, añade
+el portal oficial; no se intenta eludirlo. Cuando el portal oficial presenta
+ambas opciones del método de autenticación, el laboratorio selecciona por defecto
+«Continuar sin código» una sola vez. Para elegir manualmente el método seguro,
+usa `--visible --con-codigo`. Las validaciones obligatorias deben completarse
+personalmente. Si usas Chrome, añade
 `--navegador chrome`. Una página por bandeja por defecto; después de validar
 la primera prueba, `--paginas 4` permite ampliar el listado acotado.
 

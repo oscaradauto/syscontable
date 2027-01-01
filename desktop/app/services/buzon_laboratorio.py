@@ -187,6 +187,74 @@ def _formulario(page):
     return None
 
 
+def _unico_visible(locator):
+    visibles = [locator.nth(i) for i in range(min(locator.count(), 20)) if locator.nth(i).is_visible()]
+    return visibles[0] if len(visibles) == 1 else None
+
+
+def _origen_metodo(url: str) -> bool:
+    return any(_origen(url, host) for host in (LOGIN_HOST, MENU_HOST))
+
+
+def _metodo_autenticacion(page):
+    """Reconoce solamente la pantalla oficial que ofrece AMBOS métodos.
+
+    Devuelve (frame, opción) si el título y las dos opciones son visibles.
+    Nunca selecciona un método cuando SUNAT exige una verificación en otra
+    pantalla, cuando la opción está ausente o en un origen no oficial.
+    """
+    titulo = re.compile(r"^\s*M[eé]todo de Autenticaci[oó]n\s*$", re.I)
+    con_codigo = re.compile(r"^\s*Continuar con c[oó]digo seguro\s*$", re.I)
+    sin_codigo = re.compile(r"^\s*Continuar sin c[oó]digo\s*$", re.I)
+    for frame in page.frames:
+        if not _origen_metodo(frame.url):
+            continue
+        encabezado = _unico_visible(frame.get_by_text(titulo))
+        con = _unico_visible(frame.get_by_text(con_codigo))
+        sin = _unico_visible(frame.get_by_text(sin_codigo))
+        if encabezado is None or con is None or sin is None:
+            continue
+        # Preferir un control accesible. El portal también puede presentar
+        # la opción como una tarjeta con el texto dentro de un enlace/div.
+        nombre = re.compile(r"^\s*Continuar sin c[oó]digo(?:\s|$)", re.I)
+        for rol in ("button", "link"):
+            control = _unico_visible(frame.get_by_role(rol, name=nombre))
+            if control is not None:
+                return frame, control
+        return frame, sin
+    return None
+
+
+def _esperar_menu_sol(page, *, visible: bool, preferir_sin_codigo: bool, etapa):
+    from playwright.sync_api import Error as BrowserError
+    seleccion_realizada = False
+
+    def consultar_estado():
+        nonlocal seleccion_realizada
+        try:
+            metodo = _metodo_autenticacion(page)
+            autenticado = _menu_autenticado(page) if metodo is None else False
+        except BrowserError:
+            # Puede cambiar el documento mientras se buscan los elementos.
+            return False
+        if metodo is None:
+            return autenticado
+        frame, control = metodo
+        if preferir_sin_codigo and not seleccion_realizada:
+            if not _origen_metodo(frame.url) or not control.is_enabled():
+                return False
+            # El clic se realiza UNA vez en la opción publicada por SUNAT.
+            # Si el clic falla, no se reenvía ni se intenta otra vía.
+            seleccion_realizada = True
+            etapa("Seleccionando Continuar sin código (opción ofrecida por SUNAT)")
+            control.click(timeout=10000, no_wait_after=True)
+            etapa("Esperando menú autenticado después de elegir el método")
+        return False
+
+    return bool(_esperar(consultar_estado, 120 if visible else 35,
+                         lambda: page.wait_for_timeout(250)))
+
+
 def _menu_autenticado(page) -> bool:
     if not _origen(page.url, MENU_HOST) or _path(page.url) != MENU_PATH.lower():
         return False
@@ -261,7 +329,7 @@ def _navegar_portal(page, url, *, visible: bool):
         # de manera manual; no cambiar UA, TLS, ni protecciones del portal.
 
 
-def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False, progreso=None):
+def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False, preferir_sin_codigo: bool = True, progreso=None):
     if not re.fullmatch(r"[0-9]{11}", ruc) or not usuario.strip() or not clave:
         raise BuzonLabError("RUC o credenciales incompletos.")
     from playwright.sync_api import Error as BrowserError
@@ -300,9 +368,12 @@ def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = Fa
     if visible and formulario is None:
         print("Completa el acceso SOL manualmente en el navegador visible para el RUC solicitado.", flush=True)
     if visible:
-        print("Si SUNAT solicita una validación, complétala en la ventana oficial para el mismo RUC.", flush=True)
+        if not preferir_sin_codigo:
+            print("Elige el método con código seguro y completa personalmente la validación oficial.", flush=True)
+        else:
+            print("Si aparece una verificación obligatoria, complétala personalmente en SUNAT.", flush=True)
     etapa("Esperando menú autenticado")
-    if not _esperar(lambda: durante_navegacion(lambda: _menu_autenticado(page)), 120 if visible else 35, esperar_browser):
+    if not _esperar_menu_sol(page, visible=visible, preferir_sin_codigo=preferir_sin_codigo, etapa=etapa):
         raise BuzonLabError("No se confirmó el acceso al menú SOL. Verifica credenciales o validación requerida; no se reintentó el envío.")
     etapa("Comprobando identidad del menú")
     # Identidad independiente cuando el menú muestra el RUC como tal.

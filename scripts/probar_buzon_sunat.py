@@ -13,10 +13,13 @@ from desktop.app.services.buzon_laboratorio import (
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Prueba local del listado de Buzón SOL (no lee el detalle).")
     parser.add_argument("--visible", action="store_true", help="Mostrar navegador si SOL exige intervención.")
+    parser.add_argument("--con-codigo", action="store_true", help="No elegir automáticamente sin código; completa el método seguro en la ventana oficial.")
     parser.add_argument("--navegador", choices=("msedge", "chrome"), default="msedge")
     parser.add_argument("--paginas", type=int, choices=range(1, MAX_PAGES + 1), default=1)
     parser.add_argument("--mostrar-asuntos", action="store_true", help="Muestra asuntos privados solo en esta terminal.")
     args = parser.parse_args(argv)
+    if args.con_codigo and not args.visible:
+        parser.error("--con-codigo requiere --visible para la validación personal en SUNAT.")
     # Impedir trazas de depuración de fill que puedan incluir credenciales.
     os.environ.pop("DEBUG", None)
     os.environ.pop("PWDEBUG", None)
@@ -62,7 +65,7 @@ def main(argv=None) -> int:
                     bloqueos = instalar_barrera(context, rutas_bloqueadas)
                     page = context.new_page()
                     print("Conectando al menú SOL oficial...", flush=True)
-                    frame, identidad = conectar_sol(page, ruc, usuario, clave, visible=args.visible, progreso=informar)
+                    frame, identidad = conectar_sol(page, ruc, usuario, clave, visible=args.visible, preferir_sin_codigo=not args.con_codigo, progreso=informar)
                     clave = ""
                     print("Menú SOL autenticado y visor localizado.", flush=True)
                     print("RUC del menú verificado." if identidad else
