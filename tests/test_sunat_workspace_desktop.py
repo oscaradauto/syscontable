@@ -159,6 +159,54 @@ class WorkspaceDesktopTests(unittest.TestCase):
         self.assertEqual(view.usuario_sol_input.text(), "")
         self.assertEqual(view.clave_sol_input.text(), "")
 
+    def test_buzon_no_retiene_credenciales_sin_opt_in(self):
+        self.api.probar_conexion.return_value.update(
+            estado="conectado", vigencia_segundos=3600)
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "0"}):
+            view = self._connection()
+        self._login(view, 7)
+        self.assertIsNone(view.workspace._preparacion_buzon)
+
+    def test_buzon_preparacion_temporal_solo_tras_sire_y_por_empresa(self):
+        self.api.probar_conexion.return_value.update(
+            estado="conectado", vigencia_segundos=3600)
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "1"}):
+            view = self._connection()
+        self._login(view, 7)
+        workspace = view.workspace
+        self.assertTrue(workspace._vencimiento_buzon.isActive())
+        self.assertTrue(all(not field.text() for field in (
+            view.client_secret_input, view.usuario_sol_input, view.clave_sol_input)))
+        datos = workspace.retirar_credenciales_buzon("20123456789")
+        self.assertEqual(datos.empresa_id, 7)
+        self.assertEqual(datos.clave_sol, "clave-prueba")
+        self.assertFalse(workspace._vencimiento_buzon.isActive())
+        with self.assertRaises(ValueError):
+            workspace.retirar_credenciales_buzon("20123456789")
+        self.assertFalse(any("Buzón" in b.text() for b in workspace.nav_buttons))
+
+    def test_buzon_logout_y_cierre_invalidan_preparacion(self):
+        self.api.probar_conexion.return_value.update(
+            estado="conectado", vigencia_segundos=3600)
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "1"}):
+            view = self._connection()
+        self._login(view, 7)
+        anterior = view.workspace._preparacion_buzon
+        view.workspace.logout_button.click()
+        self.assertEqual(anterior.restante_ms(), 0)
+        self._login(view, 8)
+        nueva = view.workspace._preparacion_buzon
+        view.close()
+        self.assertEqual(nueva.restante_ms(), 0)
+
+    def test_buzon_conexion_rechazada_no_prepara_acceso(self):
+        self.api.probar_conexion.side_effect = SunatApiError("Credenciales rechazadas")
+        with patch.dict(os.environ, {"SYSCONTABLE_BUZON_LAB": "1"}):
+            view = self._connection()
+        with patch.object(QMessageBox, "warning"):
+            self._login(view, 7)
+        self.assertFalse(hasattr(view, "workspace"))
+
     def test_workspace_menu_and_session_isolation(self):
         with patch("desktop.app.views.sunat_config_view.SunatApiClient", return_value=self.api), \
              patch("desktop.app.views.empresas_view.SunatApiClient", return_value=self.api):

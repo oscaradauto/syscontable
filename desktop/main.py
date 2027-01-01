@@ -59,6 +59,7 @@ class SyscontableWindow(QWidget):
             QMessageBox.information(self, "Actualizar sistema",
                                     "Espera a que termine la descarga antes de cerrar.")
             return
+        self.sunat_view.invalidar_preparacion_buzon()
         super().closeEvent(event)
 
 
@@ -99,6 +100,7 @@ def main():
         return 1
     app.aboutToQuit.connect(lambda: _stop_packaged_backend(backend_process))
     window = SyscontableWindow()
+    app.aboutToQuit.connect(window.sunat_view.invalidar_preparacion_buzon)
     window.showMaximized()
     return app.exec()
 

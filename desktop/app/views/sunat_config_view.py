@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
+from desktop.app.services.buzon_preparacion import preparar_desde_sire
 from desktop.app.services.credential_file import (
     Credentials, CredentialFileError, find_credentials, update_credentials,
 )
@@ -42,6 +44,8 @@ class SunatConfigView(QWidget):
     def __init__(self, parent=None, api_client: SunatApiClient | None = None):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
+        # Fase 1: opt-in de desarrollo hasta tener un consumidor funcional.
+        self._laboratorio_buzon = os.environ.get("SYSCONTABLE_BUZON_LAB") == "1"
         self._has_sunat_config = False
         self._config_activa = False
         self._configuration_loaded = False
@@ -258,6 +262,7 @@ class SunatConfigView(QWidget):
             self.client_secret_input.setFocus()
 
     def _on_company_changed(self, _index: int):
+        self.invalidar_preparacion_buzon()
         self._configuration_loaded = False
         self.update_credentials_check.setChecked(False)
         self.client_id_input.clear()
@@ -399,7 +404,9 @@ class SunatConfigView(QWidget):
         self.status_label.setText(message)
 
     def _test_connection(self):
+        self.invalidar_preparacion_buzon()
         empresa_id = self._selected_empresa_id()
+        ruc = self._selected_ruc()
         if empresa_id is None:
             QMessageBox.warning(
                 self, "Empresa requerida",
@@ -500,6 +507,10 @@ class SunatConfigView(QWidget):
                     QMessageBox.information(self, "Credenciales actualizadas",
                                             "SUNAT autenticó correctamente. Se actualizó únicamente la empresa seleccionada.")
         self.update_credentials_check.setChecked(False)
+        preparacion = None
+        if (self._laboratorio_buzon and self._selected_empresa_id() == empresa_id
+                and self._selected_ruc() == ruc):
+            preparacion = preparar_desde_sire(result, empresa_id, ruc, usuario_sol, clave_sol)
         self.status_label.setText(
             f"SUNAT autenticó correctamente el servicio {result['servicio']} "
             f"en ambiente {result['ambiente']}."
@@ -513,12 +524,23 @@ class SunatConfigView(QWidget):
             empresa_label=empresa_label,
             api_client=self.api,
             on_logout=self._return_to_connection,
+            preparacion_buzon=preparacion,
         )
         self.stack.addWidget(self.workspace)
         self.stack.setCurrentWidget(self.workspace)
         self.session_changed.emit(True)
 
+    def invalidar_preparacion_buzon(self):
+        workspace = getattr(self, "workspace", None)
+        if workspace is not None:
+            workspace.invalidar_preparacion_buzon()
+
+    def closeEvent(self, event):
+        self.invalidar_preparacion_buzon()
+        super().closeEvent(event)
+
     def _return_to_connection(self):
+        self.invalidar_preparacion_buzon()
         self.stack.setCurrentWidget(self.connection_page)
         if hasattr(self, "workspace"):
             self.stack.removeWidget(self.workspace)

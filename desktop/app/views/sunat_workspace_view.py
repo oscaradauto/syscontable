@@ -1,6 +1,6 @@
 from html import escape
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.app.services.sunat_api_client import SunatApiClient
+from desktop.app.services.buzon_preparacion import PreparacionBuzon, CredencialesBuzon
 from desktop.app.views.cpe_view import CpeView
 from desktop.app.views.update_view import UpdateView
 from desktop.app.views.comprobante_import_view import ComprobanteImportView
@@ -36,14 +37,46 @@ class SunatWorkspaceView(QWidget):
         parent=None,
         api_client: SunatApiClient | None = None,
         on_logout=None,
+        preparacion_buzon: PreparacionBuzon | None = None,
     ):
         super().__init__(parent)
         self.api = api_client or SunatApiClient()
         self.empresa_id = empresa_id
         self.empresa_label = empresa_label
         self.on_logout = on_logout
+        self._preparacion_buzon = preparacion_buzon
+        self._vencimiento_buzon = QTimer(self)
+        self._vencimiento_buzon.setSingleShot(True)
+        self._vencimiento_buzon.setTimerType(Qt.TimerType.PreciseTimer)
+        self._vencimiento_buzon.timeout.connect(self.invalidar_preparacion_buzon)
+        if preparacion_buzon is not None:
+            restante = preparacion_buzon.restante_ms()
+            if restante:
+                self._vencimiento_buzon.start(restante)
+            else:
+                self.invalidar_preparacion_buzon()
         self._build_ui()
         self._show_page(0)
+
+    def invalidar_preparacion_buzon(self):
+        self._vencimiento_buzon.stop()
+        if self._preparacion_buzon is not None:
+            self._preparacion_buzon.invalidar()
+            self._preparacion_buzon = None
+
+    def retirar_credenciales_buzon(self, ruc: str) -> CredencialesBuzon:
+        """Punto de entrega de uso único para la fase de conexión SOL."""
+        preparacion = self._preparacion_buzon
+        try:
+            if preparacion is None:
+                raise ValueError("La preparación del Buzón no está disponible. Conecta SUNAT nuevamente.")
+            return preparacion.retirar(self.empresa_id, ruc)
+        finally:
+            self.invalidar_preparacion_buzon()
+
+    def closeEvent(self, event):
+        self.invalidar_preparacion_buzon()
+        super().closeEvent(event)
 
     def _build_ui(self):
         root = QHBoxLayout(self)
@@ -255,5 +288,6 @@ class SunatWorkspaceView(QWidget):
                 self, "Actualizar sistema", "Espera a que termine la actualización antes de salir."
             )
             return
+        self.invalidar_preparacion_buzon()
         if callable(self.on_logout):
             self.on_logout()
