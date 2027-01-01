@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QDialogButtonBox, QFileDialog, QPushButton
 from openpyxl import load_workbook
 from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, _ElegirCuenta, COL_CUENTA
-from desktop.app.views.plan_contable_view import PlanContableView
+from desktop.app.views.plan_contable_view import PlanContableView, ComprobantesAsignadosDialog
 from desktop.app.services.sire_descarga import preparar_consulta, guardar_excel
 from desktop.app.services.sunat_api_client import SunatApiError
 from tests.test_sire_descarga import txt, RUC, PERIODO, TICKET
@@ -108,20 +108,44 @@ class PlanDesktopTests(unittest.TestCase):
         self.api.eliminar_cuenta.assert_called_once_with(7, CUENTAS[2])
         self.assertEqual(v.table.rowCount(), 2)
 
-    def test_vaciar_requiere_confirmacion(self):
+    def test_limpieza_parcial_requiere_confirmacion_y_muestra_vinculos(self):
         v = PlanContableView(7, self.api)
         self.widgets.append(v)
         v.cargar()
+        protegidas = [{"codigo":"60","motivos":["Agrupación"]},{"codigo":"6011","motivos":["Clasificación"]}]
+        self.api.previsualizar_depuracion_plan.return_value = dict(empresa_id=7, libres=CUENTAS[2:], protegidas=protegidas)
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             v.vaciar.click()
-        self.api.vaciar_plan_contable.assert_not_called()
-        self.api.vaciar_plan_contable.return_value = []
+        self.api.depurar_plan_contable.assert_not_called()
+        self.api.depurar_plan_contable.return_value = dict(empresa_id=7, eliminadas=1, protegidas=protegidas, cuentas=CUENTAS[:2])
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
-                patch.object(QMessageBox, "information"):
+                patch.object(QMessageBox, "information"), patch.object(v, "_ver_asignados") as ver:
             v.vaciar.click()
-        self.api.vaciar_plan_contable.assert_called_once_with(7, CUENTAS)
-        self.assertEqual(v.table.rowCount(), 0)
-        self.assertFalse(v.vaciar.isEnabled())
+            ver.assert_called_once_with(todas=True)
+        self.api.depurar_plan_contable.assert_called_once_with(7, CUENTAS[2:])
+        self.assertEqual(v.table.rowCount(), 2)
+        self.assertTrue(v.ver_asignados.isEnabled())
+
+    def test_consulta_comprobantes_con_filtros_y_paginacion(self):
+        fila = dict(periodo="202612",operacion="COMPRA",tipo="01",serie="F001",numero="12",
+                    contraparte="20987654321",razon_social="Proveedor",cuenta="6011",origen="CLASIFICACION",referencia="")
+        self.api.comprobantes_asignados.return_value = dict(empresa_id=7,pagina=1,por_pagina=1,total=2,filas=[fila])
+        d = ComprobantesAsignadosDialog(None, 7, self.api, CUENTAS, "60")
+        self.widgets.append(d)
+        self.api.comprobantes_asignados.assert_called_with(7,"60",None,1)
+        self.assertEqual(d.table.item(0,2).text(),"01 / F001-12")
+        self.assertTrue(d.siguiente.isEnabled())
+        self.api.comprobantes_asignados.return_value = dict(empresa_id=7,pagina=2,por_pagina=1,total=2,filas=[fila])
+        d.siguiente.click()
+        self.assertEqual(d.pagina,2)
+        self.assertTrue(d.anterior.isEnabled())
+        self.assertFalse(d.siguiente.isEnabled())
+        d.origen.setCurrentIndex(d.origen.findData("DIARIO"))
+        self.assertEqual(d.table.rowCount(),0)
+        self.api.comprobantes_asignados.return_value = dict(empresa_id=7,pagina=1,por_pagina=100,total=0,filas=[])
+        d.consultar.click()
+        self.api.comprobantes_asignados.assert_called_with(7,"60","DIARIO",1)
+        self.assertIn("No hay comprobantes",d.info.text())
 
     def test_sire_sin_cuentas_guia_al_usuario(self):
         self.api.consultar_clasificaciones.return_value = dict(self.result(), cuentas=[])

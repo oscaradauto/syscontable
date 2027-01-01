@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
@@ -31,6 +31,27 @@ def listar(empresa_id: int, db: Session = Depends(get_db)):
 @router.post("/{empresa_id}/plan-contable")
 def agregar(empresa_id: int, datos: CuentasLote, db: Session = Depends(get_db)):
     return _run(CuentaContableService(db).guardar, empresa_id, datos.cuentas)
+
+
+@router.get("/{empresa_id}/plan-contable/depuracion")
+def previsualizar_depuracion(empresa_id: int, db: Session = Depends(get_db)):
+    return _run(CuentaContableService(db).previsualizar_depuracion, empresa_id)
+
+
+@router.post("/{empresa_id}/plan-contable/depuracion")
+def depurar(empresa_id: int, datos: CuentasLote, db: Session = Depends(get_db)):
+    return _run(CuentaContableService(db).depurar, empresa_id, datos.cuentas)
+
+
+@router.get("/{empresa_id}/plan-contable/comprobantes-asignados")
+def comprobantes_asignados(
+    empresa_id: int, codigo: Annotated[str | None, Query(pattern=r"^[0-9]{2,12}$")] = None,
+    origen: Literal["CLASIFICACION", "DIARIO", "CARTERA"] | None = None,
+    pagina: Annotated[int, Query(ge=1, le=1000000)] = 1,
+    por_pagina: Annotated[int, Query(ge=1, le=150)] = 100,
+    db: Session = Depends(get_db),
+):
+    return _run(CuentaContableService(db).comprobantes_asignados, empresa_id, codigo, origen, pagina, por_pagina)
 
 
 @router.post("/{empresa_id}/plan-contable/vaciar")

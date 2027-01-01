@@ -238,6 +238,28 @@ class DiarioApiTests(unittest.TestCase):
         return dict(fecha="2024-01-05",referencia="OP-001",importe="40.00",cuenta_efectivo="1041",
                     version=version,solicitud=str(uuid4()),confirmado=True)|kw
 
+    def test_depurar_preserva_libro_diario_y_cartera_y_lista_referencias(self):
+        v = self._cartera_origen(1)
+        url = f"/api/v1/empresas/1/cartera/{v}/movimientos"
+        self.assertEqual(self.client.post(url, json=self._cartera_datos()).status_code, 200)
+        catalogo="/api/v1/empresas/1/plan-contable"
+        preview=self.client.get(catalogo+"/depuracion").json()
+        protegidas={c["codigo"] for c in preview["protegidas"]}
+        self.assertEqual(protegidas, {"10","104","1041","12","121","1212","40","401","4011","40111","70","703","7032","70321"})
+        self.assertIn("101", {c["codigo"] for c in preview["libres"]})
+        vinculos=catalogo+"/comprobantes-asignados"
+        todas=self.client.get(vinculos).json()
+        self.assertEqual(todas["total"],6)  # clasificación + 3 líneas + 2 referencias de cartera
+        self.assertEqual({f["origen"] for f in todas["filas"]},{"CLASIFICACION","DIARIO","CARTERA"})
+        self.assertTrue(all(f["serie"] == "F001" for f in todas["filas"]))
+        self.assertEqual(self.client.get(vinculos,params={"codigo":"104"}).json()["filas"][0]["origen"],"CARTERA")
+        r=self.client.post(catalogo+"/depuracion",json={"cuentas":preview["libres"]})
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual({c["codigo"] for c in r.json()["cuentas"]},protegidas)
+        self.assertEqual(len(self.client.get(self.url(1,"202312")).json()["asientos"]),1)
+        self.assertEqual(len(self.client.get(self.url(1,"202401")).json()["asientos"]),1)
+        self.assertEqual(self.client.get(vinculos).json()["total"],6)
+
     def test_cartera_cobros_pagos_saldos_diario_mayor_y_reverso(self):
         v=self._cartera_origen(1,vencimiento=date(2023,12,31))
         p=self._cartera_origen(2,venta=False)

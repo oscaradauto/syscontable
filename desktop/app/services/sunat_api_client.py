@@ -85,6 +85,20 @@ class SunatApiClient:
     def agregar_cuentas(self, empresa_id, cuentas):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable", json={"cuentas": cuentas})
 
+    def previsualizar_depuracion_plan(self, empresa_id):
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/plan-contable/depuracion")
+
+    def depurar_plan_contable(self, empresa_id, cuentas):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable/depuracion", json={"cuentas": cuentas})
+
+    def comprobantes_asignados(self, empresa_id, codigo=None, origen=None, pagina=1):
+        params = {"pagina": pagina}
+        if codigo:
+            params["codigo"] = codigo
+        if origen:
+            params["origen"] = origen
+        return self._request("GET", f"/api/v1/empresas/{empresa_id}/plan-contable/comprobantes-asignados", params=params)
+
     def vaciar_plan_contable(self, empresa_id, cuentas):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable/vaciar", json={"cuentas": cuentas})
 

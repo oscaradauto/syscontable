@@ -3,7 +3,7 @@ import csv
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -45,6 +45,128 @@ class CuentaForm(QDialog):
                 "imputable": self.imputable.isChecked(), "activa": self.activa.isChecked()}
 
 
+class ComprobantesAsignadosDialog(QDialog):
+    """Consulta paginada, de solo lectura, de las referencias de cada cuenta."""
+    FUENTES = {"CLASIFICACION": "Clasificación", "DIARIO": "Libro Diario", "CARTERA": "Cobros y pagos"}
+
+    def __init__(self, parent, empresa_id, api, cuentas, codigo=None):
+        super().__init__(parent)
+        self.empresa_id, self.api = empresa_id, api
+        self.setWindowTitle("Comprobantes con cuentas asignadas")
+        self.resize(1150, 650)
+        layout = QVBoxLayout(self)
+        title = QLabel("Comprobantes con cuentas asignadas")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        ayuda = QLabel("Consulta todas las referencias de la empresa. Una cuenta agrupadora incluye sus subcuentas. "
+                       "Un comprobante puede aparecer en más de una cuenta u origen.")
+        ayuda.setWordWrap(True)
+        layout.addWidget(ayuda)
+        filtros = QHBoxLayout()
+        filtros.addWidget(QLabel("Cuenta:"))
+        self.cuenta = QComboBox()
+        self.cuenta.addItem("Todas las cuentas", None)
+        self.cuenta.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cuenta.setMinimumContentsLength(22)
+        for c in cuentas:
+            self.cuenta.addItem(c["codigo"] + " · " + c["nombre"], c["codigo"])
+        if codigo is not None:
+            self.cuenta.setCurrentIndex(max(0, self.cuenta.findData(codigo)))
+        filtros.addWidget(self.cuenta, 2)
+        filtros.addWidget(QLabel("Origen:"))
+        self.origen = QComboBox()
+        self.origen.addItem("Todos los orígenes", None)
+        for k, nombre in self.FUENTES.items():
+            self.origen.addItem(nombre, k)
+        filtros.addWidget(self.origen, 1)
+        self.consultar = QPushButton("Consultar comprobantes")
+        self.consultar.setObjectName("primary")
+        self.consultar.clicked.connect(lambda: self.cargar(1))
+        filtros.addWidget(self.consultar)
+        layout.addLayout(filtros)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setTextFormat(Qt.TextFormat.PlainText)
+        self.info.setObjectName("summary")
+        layout.addWidget(self.info)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["Período", "Operación", "Comprobante", "RUC / documento",
+                                              "Cliente / proveedor", "Cuenta contable", "Origen / referencia"])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        for i, w in ((0, 90), (1, 92), (2, 155), (3, 125), (5, 116), (6, 200)):
+            self.table.setColumnWidth(i, w)
+        layout.addWidget(self.table, 1)
+        acciones = QHBoxLayout()
+        self.anterior = QPushButton("Anterior")
+        self.siguiente = QPushButton("Siguiente")
+        self.anterior.clicked.connect(lambda: self.cargar(self.pagina - 1))
+        self.siguiente.clicked.connect(lambda: self.cargar(self.pagina + 1))
+        self.paginacion = QLabel("")
+        acciones.addWidget(self.anterior)
+        acciones.addWidget(self.paginacion)
+        acciones.addWidget(self.siguiente)
+        acciones.addStretch()
+        cerrar = QPushButton("Cerrar")
+        cerrar.clicked.connect(self.accept)
+        acciones.addWidget(cerrar)
+        layout.addLayout(acciones)
+        self.pagina = 1
+        self.cuenta.currentIndexChanged.connect(self._invalidar)
+        self.origen.currentIndexChanged.connect(self._invalidar)
+        self.cargar(1)
+
+    def _invalidar(self, *_):
+        self.pagina = 1
+        self.table.setRowCount(0)
+        self.paginacion.setText("")
+        self.anterior.setEnabled(False)
+        self.siguiente.setEnabled(False)
+        self.info.setText("Pulsa Consultar comprobantes para aplicar los filtros.")
+
+    def cargar(self, pagina):
+        if pagina < 1:
+            return
+        self._invalidar()
+        try:
+            r = self.api.comprobantes_asignados(self.empresa_id, self.cuenta.currentData(),
+                                                self.origen.currentData(), pagina)
+            if (not isinstance(r, dict) or r.get("empresa_id") != self.empresa_id
+                    or r.get("pagina") != pagina or not isinstance(r.get("filas"), list)
+                    or not isinstance(r.get("total"), int) or not isinstance(r.get("por_pagina"), int)
+                    or r["por_pagina"] < 1):
+                raise ValueError("Respuesta no válida de la consulta.")
+            if pagina > 1 and not r["filas"]:
+                self.cargar(1)
+                return
+            self.pagina = pagina
+            self.table.setRowCount(len(r["filas"]))
+            for i, fila in enumerate(r["filas"]):
+                fuente = self.FUENTES.get(fila["origen"], fila["origen"])
+                if fila["origen"] == "DIARIO":
+                    fuente += " · Asiento " + str(fila["referencia"])
+                elif fila["origen"] == "CARTERA":
+                    fuente += " · CP-" + str(fila["referencia"])
+                valores = (fila["periodo"], "Compra" if fila["operacion"] == "COMPRA" else "Venta",
+                           f"{fila['tipo']} / {fila['serie']}-{fila['numero']}",
+                           fila["contraparte"] or "No disponible", fila["razon_social"] or "No disponible",
+                           fila["cuenta"], fuente)
+                for j, valor in enumerate(valores):
+                    item = QTableWidgetItem(str(valor))
+                    item.setToolTip(str(valor))
+                    self.table.setItem(i, j, item)
+            total, tam = r["total"], r["por_pagina"]
+            self.info.setText(f"{total} referencias encontradas." if total else "No hay comprobantes vinculados a los filtros seleccionados.")
+            self.paginacion.setText(f"Página {pagina} de {max(1, (total + tam - 1)//tam)}")
+            self.anterior.setEnabled(pagina > 1)
+            self.siguiente.setEnabled(pagina*tam < total)
+        except (SunatApiError, ValueError, KeyError, TypeError) as exc:
+            self.table.setRowCount(0)
+            self.info.setText("No se pudieron consultar los comprobantes: " + str(exc))
+
+
 class PlanContableView(QWidget):
     def __init__(self, empresa_id, api, parent=None):
         super().__init__(parent)
@@ -68,6 +190,9 @@ class PlanContableView(QWidget):
         self.reload = QPushButton("Actualizar")
         self.reload.clicked.connect(self.cargar)
         bar.addWidget(self.reload)
+        self.ver_asignados = QPushButton("Ver comprobantes asignados")
+        self.ver_asignados.clicked.connect(lambda: self._ver_asignados())
+        bar.addWidget(self.ver_asignados)
         layout.addLayout(bar)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Código", "Nombre de cuenta", "Tipo", "Estado"])
@@ -103,8 +228,8 @@ class PlanContableView(QWidget):
         for btn in (self.nueva, self.editar, self.eliminar, self.importar, plantilla):
             actions.addWidget(btn)
         actions.addStretch()
-        self.vaciar = QPushButton("Vaciar plan contable")
-        self.vaciar.setToolTip("Elimina las cuentas de esta empresa solo si no tiene clasificaciones ni asientos contables.")
+        self.vaciar = QPushButton("Eliminar cuentas sin uso")
+        self.vaciar.setToolTip("Elimina únicamente las cuentas sin referencias, conservando las cuentas en uso y sus agrupadoras.")
         self.vaciar.clicked.connect(self._vaciar)
         actions.addWidget(self.vaciar)
         layout.addLayout(actions)
@@ -120,6 +245,7 @@ class PlanContableView(QWidget):
         self.eliminar.setEnabled(self.editar.isEnabled())
         self.importar.setEnabled(self.cargado)
         self.vaciar.setEnabled(self.cargado and bool(self.cuentas))
+        self.ver_asignados.setEnabled(self.cargado)
         self.vacio.setVisible(self.cargado and not self.cuentas)
         self.search.setEnabled(self.cargado and bool(self.cuentas))
 
@@ -202,23 +328,52 @@ class PlanContableView(QWidget):
             QMessageBox.warning(self, "No se pudo eliminar la cuenta", str(exc))
             self.cargar()
 
+    def _ver_asignados(self, todas=False):
+        if not self.cargado:
+            return
+        codigo = None
+        if not todas and self.table.selectedItems() and self.table.currentRow() >= 0:
+            codigo = self.table.item(self.table.currentRow(), 0).text()
+        ComprobantesAsignadosDialog(self, self.empresa_id, self.api, self.cuentas, codigo).exec()
+
     def _vaciar(self):
         if not self.cargado or not self.cuentas:
             return
-        if QMessageBox.question(
-                self, "Vaciar plan contable",
-                f"Se eliminarán las {len(self.cuentas)} cuentas del plan de la empresa activa, incluidas las registradas manualmente. "
-                "Esta acción no se puede deshacer. No afecta a otras empresas, ni elimina comprobantes, clasificaciones o asientos. "
-                "Si existen clasificaciones o asientos, la operación se bloqueará. ¿Deseas continuar?",
+        try:
+            preview = self.api.previsualizar_depuracion_plan(self.empresa_id)
+            if (not isinstance(preview, dict) or preview.get("empresa_id") != self.empresa_id
+                    or not isinstance(preview.get("libres"), list)
+                    or not isinstance(preview.get("protegidas"), list)):
+                raise ValueError("No se pudo determinar qué cuentas están libres.")
+            libres, protegidas = preview["libres"], preview["protegidas"]
+            if not libres:
+                QMessageBox.information(self, "Eliminar cuentas sin uso",
+                    f"No hay cuentas libres para eliminar. Se conservan {len(protegidas)} cuentas en uso o agrupadoras.")
+                self._ver_asignados(todas=True)
+                return
+            if QMessageBox.question(self, "Eliminar cuentas sin uso",
+                f"Cuentas que se eliminarán: {len(libres)}.\nCuentas protegidas que se conservarán: {len(protegidas)}.\n\n"
+                "Se eliminarán las cuentas libres, también las creadas manualmente. "
+                "No se cambiarán comprobantes, asientos, cobros, pagos ni otras empresas. "
+                "Se conservarán las agrupadoras necesarias. ¿Confirmas la eliminación?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            self._aplicar(self.api.vaciar_plan_contable(self.empresa_id, self.cuentas))
+                return
+            resultado = self.api.depurar_plan_contable(self.empresa_id, libres)
+            if (not isinstance(resultado, dict) or resultado.get("empresa_id") != self.empresa_id
+                    or not isinstance(resultado.get("eliminadas"), int)
+                    or not isinstance(resultado.get("cuentas"), list)
+                    or not isinstance(resultado.get("protegidas"), list)):
+                raise ValueError("No se pudo verificar el resultado. Actualiza el plan contable.")
             self.search.clear()
-            QMessageBox.information(self, "Plan contable", "El plan contable de la empresa se vació correctamente.")
+            self._aplicar(resultado["cuentas"])
+            QMessageBox.information(self, "Limpieza completada",
+                f"Cuentas eliminadas: {resultado['eliminadas']}.\n"
+                f"Cuentas conservadas por uso o jerarquía: {len(resultado['protegidas'])}.")
+            if resultado["protegidas"]:
+                self._ver_asignados(todas=True)
         except (SunatApiError, ValueError) as exc:
-            QMessageBox.warning(self, "No se pudo vaciar el plan", str(exc))
+            QMessageBox.warning(self, "No se pudo completar la limpieza", str(exc))
             self.cargar()
 
     def _plantilla(self):

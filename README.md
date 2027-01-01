@@ -660,9 +660,14 @@ SOL adicionales en el escritorio para un visor web.
   cuenta** o **Importar plan CSV**. No hay precargas de cuentas.
 - **Eliminar cuenta** permite eliminar una cuenta seleccionada que no tenga
   subcuentas, clasificaciones, asientos ni movimientos de cartera.
-- **Vaciar plan contable** elimina todas las cuentas de la empresa activa
-  previa confirmación; se bloquea si existen clasificaciones o asientos
-  contables, sin eliminar datos de otros módulos ni de otras empresas.
+- **Eliminar cuentas sin uso** revisa todos los períodos de la empresa activa
+  y elimina solo las cuentas libres previa confirmación del número de cuentas
+  eliminables y protegidas. Conserva cuentas de clasificaciones, asientos,
+  cobros y pagos, junto con sus agrupadoras. No cambia comprobantes ni otros
+  datos contables; tampoco actúa sobre otras empresas.
+- **Ver comprobantes asignados** muestra las referencias por cuenta y origen,
+  con paginación. Las clasificaciones sin comprobante local pueden carecer de
+  nombre del cliente/proveedor; una agrupadora incluye sus subcuentas.
   Las actualizaciones no eliminan automáticamente catálogos existentes.
 - **Plantilla CSV** genera solo los encabezados `codigo,nombre,imputable,activa`
   (1/0 para los dos últimos campos). La importación agrega todas las cuentas

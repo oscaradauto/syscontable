@@ -1,12 +1,13 @@
 """Clasificaciones preparatorias; no modifica comprobantes ni llama a SUNAT."""
 from datetime import datetime, timezone
 
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, and_, case, literal, cast, String, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.cuentas_contables import identidad_documento
 from backend.app.core.diario import huella_json
+from backend.app.core.identidad_comprobante import clave_comprobante, huella_clave
 from backend.app.models.libro_diario import AsientoContable, LineaAsiento
 from backend.app.models.cartera import MovimientoCartera
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
@@ -133,6 +134,125 @@ class CuentaContableService:
             self.db.rollback()
             raise
         return self.listar(empresa_id)
+
+    def _depuracion(self, empresa_id, actual):
+        """Determina el uso real en todos los períodos, sin limitar la consulta."""
+        clasif = select(ClasificacionContable.cuenta_codigo).where(
+            ClasificacionContable.empresa_id == empresa_id)
+        diario = select(LineaAsiento.cuenta_codigo).join(AsientoContable).where(
+            AsientoContable.empresa_id == empresa_id)
+        efectivo = select(MovimientoCartera.cuenta_efectivo).join(AsientoContable).where(
+            AsientoContable.empresa_id == empresa_id)
+        comercial = select(MovimientoCartera.cuenta_comercial).join(AsientoContable).where(
+            AsientoContable.empresa_id == empresa_id)
+        motivos = {}
+        for consulta, origen in ((clasif, "Clasificación"), (diario, "Libro Diario"),
+                                  (efectivo, "Cobros y pagos"), (comercial, "Cobros y pagos")):
+            for codigo in self.db.scalars(consulta.distinct()):
+                if codigo:
+                    motivos.setdefault(codigo, set()).add(origen)
+        for codigo in tuple(motivos):
+            for n in range(2, len(codigo)):
+                padre = codigo[:n]
+                if padre in actual:
+                    motivos.setdefault(padre, set()).add("Agrupación de cuenta en uso")
+        return {
+            "empresa_id": empresa_id,
+            "libres": [cuenta_dict(c) for k, c in actual.items() if k not in motivos],
+            "protegidas": [dict(codigo=k, nombre=c.nombre, motivos=sorted(motivos[k]))
+                           for k, c in actual.items() if k in motivos],
+        }
+
+    def previsualizar_depuracion(self, empresa_id):
+        self._empresa(empresa_id)
+        return self._depuracion(empresa_id, self._catalogo(empresa_id))
+
+    def depurar(self, empresa_id, cuentas):
+        """Elimina exclusivamente el conjunto de cuentas libres confirmado."""
+        self._empresa(empresa_id, escribir=True)
+        try:
+            actual = self._catalogo(empresa_id)
+            estado = self._depuracion(empresa_id, actual)
+            esperado = sorted((c.model_dump() for c in cuentas), key=lambda c: c["codigo"])
+            if esperado != estado["libres"]:
+                raise CuentaConflictError("Las cuentas libres cambiaron. Vuelve a revisar la limpieza antes de confirmar.")
+            for c in estado["libres"]:
+                self.db.delete(actual[c["codigo"]])
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise CuentaConflictError("Una cuenta está en uso. No se eliminó ninguna cuenta.") from exc
+        except Exception:
+            self.db.rollback()
+            raise
+        return {"empresa_id": empresa_id, "eliminadas": len(estado["libres"]),
+                "protegidas": estado["protegidas"], "cuentas": self.listar(empresa_id)}
+
+    def comprobantes_asignados(self, empresa_id, codigo=None, origen=None, pagina=1, por_pagina=100):
+        """Una fila por referencia de una cuenta, incluyendo SIRE sin importar."""
+        self._empresa(empresa_id)
+        c, a, l, m, d = ClasificacionContable, AsientoContable, LineaAsiento, MovimientoCartera, Comprobante
+        compras_ventas = case((c.libro == "rce", "COMPRA"), else_="VENTA")
+        clasificaciones = select(
+            c.periodo.label("periodo"), compras_ventas.label("operacion"), c.tipo.label("tipo"),
+            c.serie.label("serie"), c.numero.label("numero"), c.tipo_documento.label("tipo_documento"),
+            c.contraparte.label("contraparte"), literal("").label("razon_social"),
+            c.cuenta_codigo.label("cuenta"), literal("CLASIFICACION").label("origen"),
+            literal("").label("referencia"), literal(0).label("orden"),
+        ).where(c.empresa_id == empresa_id)
+
+        campos_asiento = (a.periodo.label("periodo"), a.tipo_operacion.label("operacion"),
+                          d.tipo_comprobante.label("tipo"), d.serie.label("serie"), d.numero.label("numero"),
+                          d.tipo_documento_contraparte.label("tipo_documento"),
+                          d.numero_documento_contraparte.label("contraparte"),
+                          d.razon_social_contraparte.label("razon_social"))
+        doc_join = and_(d.id == a.comprobante_id, d.empresa_id == a.empresa_id)
+        diario = select(*campos_asiento, l.cuenta_codigo.label("cuenta"), literal("DIARIO").label("origen"),
+                        cast(a.id, String(20)).label("referencia"), l.orden.label("orden")
+                        ).select_from(l).join(a, a.id == l.asiento_id).join(d, doc_join).where(a.empresa_id == empresa_id)
+
+        def cartera(cuenta, orden):
+            return select(*campos_asiento, cuenta.label("cuenta"), literal("CARTERA").label("origen"),
+                          cast(m.id, String(20)).label("referencia"), literal(orden).label("orden")
+                          ).select_from(m).join(a, a.id == m.asiento_origen_id).join(d, doc_join).where(a.empresa_id == empresa_id)
+
+        referencias = union_all(clasificaciones, diario, cartera(m.cuenta_efectivo, 1),
+                                 cartera(m.cuenta_comercial, 2)).subquery()
+        q = select(referencias)
+        if codigo:
+            # Una agrupadora muestra también el motivo de protección de sus descendientes.
+            q = q.where(referencias.c.cuenta.startswith(codigo))
+        if origen:
+            q = q.where(referencias.c.origen == origen)
+        total = self.db.scalar(select(func.count()).select_from(q.subquery()))
+        filas = [dict(r) for r in self.db.execute(q.order_by(
+            referencias.c.periodo.desc(), referencias.c.operacion, referencias.c.tipo,
+            referencias.c.serie, referencias.c.numero, referencias.c.tipo_documento,
+            referencias.c.contraparte, referencias.c.cuenta, referencias.c.origen,
+            referencias.c.referencia, referencias.c.orden,
+        ).offset((pagina - 1)*por_pagina).limit(por_pagina)).mappings()]
+        # Solo enriquecer las clasificaciones cuando existe coincidencia inequívoca
+        # en la empresa, el período y la identidad contable. No inventar clientes.
+        hash_por_indice = {i: huella_clave(clave_comprobante(
+            r["operacion"], r["tipo"], r["serie"], r["numero"], r["contraparte"]))
+            for i, r in enumerate(filas) if r["origen"] == "CLASIFICACION"}
+        locales = {}
+        if hash_por_indice:
+            locales = {r.identidad: r for r in self.db.scalars(select(d).where(
+                d.empresa_id == empresa_id, d.identidad.in_(set(hash_por_indice.values()))))}
+        for i, huella in hash_por_indice.items():
+            fila, local = filas[i], locales.get(huella)
+            if local is not None and local.periodo_tributario == fila["periodo"]:
+                try:
+                    libro = "rce" if fila["operacion"] == "COMPRA" else "rvie"
+                    identidad = identidad_documento(libro, dict(tipo=local.tipo_comprobante,
+                        serie=local.serie, numero=local.numero, tipo_documento=local.tipo_documento_contraparte,
+                        contraparte=local.numero_documento_contraparte))
+                    if identidad == tuple(fila[k] for k in ("tipo", "serie", "numero", "tipo_documento", "contraparte")):
+                        fila.update(contraparte=local.numero_documento_contraparte, razon_social=local.razon_social_contraparte)
+                except ValueError:
+                    pass
+        return {"empresa_id": empresa_id, "pagina": pagina, "por_pagina": por_pagina, "total": total, "filas": filas}
 
     def vaciar(self, empresa_id, cuentas):
         """Vacía solo un catálogo expresamente confirmado, sin actividad contable."""

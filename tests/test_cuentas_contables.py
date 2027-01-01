@@ -110,6 +110,61 @@ class CuentasTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.catalogo()).json(), original)
         self.assertEqual(len(self.client.get(self.clasif()).json()["clasificaciones"]), 1)
 
+    def test_depurar_conserva_uso_jerarquia_y_otra_empresa(self):
+        self.agregar((7, 8))
+        self.assertEqual(self.set_cuenta().status_code, 200)
+        self.assertEqual(self.set_cuenta(codigo="70321", libro="rvie", periodo="202611").status_code, 200)
+        original = self.client.get(self.catalogo()).json()
+        url = self.catalogo()+"/depuracion"
+        preview = self.client.get(url).json()
+        esperadas = {"60", "601", "6011", "70", "703", "7032", "70321"}
+        self.assertEqual({c["codigo"] for c in preview["protegidas"]}, esperadas)
+        self.assertEqual(len(preview["libres"]), len(original)-len(esperadas))
+        for c in preview["protegidas"]:
+            if c["codigo"] == "60":
+                self.assertIn("Agrupación de cuenta en uso", c["motivos"])
+        # Nunca acepta una cuenta protegida aunque el cliente la incluya.
+        r = self.client.post(url, json={"cuentas": original})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.client.get(self.catalogo()).json(), original)
+        with LocalTestClient(app, authorized=False) as cliente:
+            self.assertEqual(cliente.get(url).status_code, 401)
+            self.assertEqual(cliente.post(url, json={"cuentas": preview["libres"]}).status_code, 401)
+            self.assertEqual(cliente.get(self.catalogo()+"/comprobantes-asignados").status_code, 401)
+        r = self.client.post(url, json={"cuentas": preview["libres"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["eliminadas"], len(original)-len(esperadas))
+        self.assertEqual({c["codigo"] for c in r.json()["cuentas"]}, esperadas)
+        self.assertEqual(self.client.get(self.catalogo(8)).json(), original)
+        self.assertEqual(self.client.get(self.clasif()).json()["clasificaciones"][0]["cuenta"], "6011")
+        self.assertEqual(self.client.get(url).json()["libres"], [])
+
+    def test_depurar_revalida_si_se_asigna_una_cuenta_despues_del_preview(self):
+        self.agregar()
+        url = self.catalogo()+"/depuracion"
+        preview = self.client.get(url).json()
+        self.assertEqual(self.set_cuenta().status_code, 200)
+        r = self.client.post(url, json={"cuentas": preview["libres"]})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.client.get(self.catalogo()).json(), preview["libres"])
+
+    def test_comprobantes_asignados_paginados_filtrados_y_aislados(self):
+        self.agregar((7, 8))
+        self.assertEqual(self.set_cuenta().status_code, 200)
+        self.assertEqual(self.set_cuenta(codigo="70321", libro="rvie", periodo="202611").status_code, 200)
+        self.assertEqual(self.set_cuenta(empresa=8).status_code, 200)
+        url = self.catalogo()+"/comprobantes-asignados"
+        r = self.client.get(url, params={"por_pagina":1})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["total"], 2)
+        fila = r.json()["filas"][0]
+        self.assertEqual((fila["periodo"], fila["cuenta"], fila["contraparte"]), (PER,"6011",DOC["contraparte"]))
+        self.assertEqual(self.client.get(url, params={"por_pagina":1,"pagina":2}).json()["filas"][0]["cuenta"],"70321")
+        self.assertEqual(self.client.get(url, params={"codigo":"60"}).json()["total"],1)
+        self.assertEqual(self.client.get(url, params={"origen":"DIARIO"}).json()["total"],0)
+        self.assertEqual(self.client.get(url, params={"pagina":0}).status_code,422)
+        self.assertEqual(self.client.get(self.catalogo(8)+"/comprobantes-asignados").json()["total"],1)
+
     def test_eliminar_cuenta_protege_jerarquia_clasificacion_y_empresa(self):
         cuentas = [cuenta("60", False), cuenta("601", False), cuenta("6011"), cuenta("6012")]
         self.agregar((7, 8), cuentas)
@@ -192,6 +247,8 @@ class CuentasTests(unittest.TestCase):
         from backend.app.core.cuentas_contables import identidad_documento
         self.assertEqual(identidad_documento("rce", local["documentos"][0]), identidad_documento("rce", DOC))
         self.assertEqual(self.set_cuenta().status_code, 200)
+        vinculos = self.client.get(self.catalogo()+"/comprobantes-asignados").json()["filas"]
+        self.assertEqual(vinculos[0]["razon_social"], "PROVEEDOR")
         with Session(self.engine) as db:
             self.assertEqual(db.get(Comprobante, 1).importe_total, Decimal("118"))
             self.assertIsNone(db.get(Comprobante, 1).datos_sire)
