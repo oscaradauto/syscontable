@@ -212,7 +212,7 @@ class DiarioPrepararDialog(QDialog):
             combo.blockSignals(False)
         self._invalidar()
         if self.contra.count() == 1:
-            _texto(self.message, "Faltan cuentas comerciales imputables. Abre el plan contable y completa las cuentas del diario.")
+            _texto(self.message, "Faltan cuentas comerciales imputables. Abre el plan contable y registra las cuentas comerciales requeridas.")
 
     def _datos(self):
         return {"libro": self.libro.currentData(), "cuenta_contrapartida": self.contra.currentData(),

@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from desktop.app.services.plan_contable import cuentas_iniciales
+from tests.fixtures_plan_contable import cuentas_iniciales
 from desktop.app.views.libro_diario_view import DiarioPrepararDialog, LibroDiarioView
 from tests.test_diario_motor import preparar
 

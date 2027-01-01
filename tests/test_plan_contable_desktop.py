@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QDialogButtonBox, QFileDialog, QPushButton
 from openpyxl import load_workbook
 from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, _ElegirCuenta, COL_CUENTA
 from desktop.app.views.plan_contable_view import PlanContableView
@@ -57,17 +57,80 @@ class PlanDesktopTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(v.table.rowCount(), 3)
         self.api.listar_cuentas.assert_called_once_with(7)
-        self.assertTrue(v.inicial.isHidden())
+        self.assertFalse(any("Cargar cuentas iniciales" in b.text() or "Completar cuentas del diario" in b.text()
+                             for b in v.findChildren(QPushButton)))
+        self.assertTrue(v.vaciar.isEnabled())
         v.search.setText("mercaderías")
         self.assertEqual(v.table.rowCount(), 1)
         v.table.selectRow(0)
         self.assertTrue(v.editar.isEnabled())
+        self.assertTrue(v.eliminar.isEnabled())
         d = _ElegirCuenta(v, CUENTAS, 1)
         self.widgets.append(d)
         self.assertEqual(d.combo.count(), 2)  # Quitar + única cuenta activa imputable
         self.assertFalse(d.actions.button(QDialogButtonBox.StandardButton.Save).isEnabled())
         d.combo.setCurrentIndex(d.combo.findData("6011"))
         self.assertTrue(d.actions.button(QDialogButtonBox.StandardButton.Save).isEnabled())
+
+    def test_plan_vacio_y_plantilla_sin_cuentas(self):
+        self.api.listar_cuentas.return_value = []
+        v = PlanContableView(7, self.api)
+        self.widgets.append(v)
+        v.show()
+        self.app.processEvents()
+        self.assertEqual(v.table.rowCount(), 0)
+        self.assertTrue(v.vacio.isVisible())
+        self.assertTrue(v.nueva.isEnabled())
+        self.assertTrue(v.importar.isEnabled())
+        self.assertFalse(v.vaciar.isEnabled())
+        self.assertFalse(v.eliminar.isEnabled())
+        self.api.agregar_cuentas.assert_not_called()
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "plan.csv"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "CSV")):
+                v._plantilla()
+            self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(),
+                             ["codigo,nombre,imputable,activa"])
+
+    def test_eliminar_cuenta_seleccionada_requiere_confirmacion(self):
+        v = PlanContableView(7, self.api)
+        self.widgets.append(v)
+        v.cargar()
+        v.table.selectRow(2)
+        self.assertTrue(v.eliminar.isEnabled())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            v.eliminar.click()
+        self.api.eliminar_cuenta.assert_not_called()
+        self.api.eliminar_cuenta.return_value = CUENTAS[:2]
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(QMessageBox, "information"):
+            v.eliminar.click()
+        self.api.eliminar_cuenta.assert_called_once_with(7, CUENTAS[2])
+        self.assertEqual(v.table.rowCount(), 2)
+
+    def test_vaciar_requiere_confirmacion(self):
+        v = PlanContableView(7, self.api)
+        self.widgets.append(v)
+        v.cargar()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            v.vaciar.click()
+        self.api.vaciar_plan_contable.assert_not_called()
+        self.api.vaciar_plan_contable.return_value = []
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(QMessageBox, "information"):
+            v.vaciar.click()
+        self.api.vaciar_plan_contable.assert_called_once_with(7, CUENTAS)
+        self.assertEqual(v.table.rowCount(), 0)
+        self.assertFalse(v.vaciar.isEnabled())
+
+    def test_sire_sin_cuentas_guia_al_usuario(self):
+        self.api.consultar_clasificaciones.return_value = dict(self.result(), cuentas=[])
+        d = self.dialog()
+        d.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        self.assertFalse(d.asignar_button.isEnabled())
+        self.assertFalse(d.asignar_todos.isEnabled())
+        self.assertTrue(d.plan_button.isEnabled())
+        self.assertIn("Abre Plan contable", d.message.text())
 
     def test_asignar_y_recuperar_en_excel(self):
         dialog = self.dialog()

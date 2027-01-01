@@ -655,11 +655,16 @@ SOL adicionales en el escritorio para un visor web.
 
 ### Fase 2: plan contable y clasificación local
 
-- En la sesión de la empresa, abre **Plan contable**. Crea cuentas manualmente o
-  carga el catálogo inicial (selección parcial y orientativa de PCGE 2019, no un
-  catálogo certificado ni completo). El contador puede ampliar y corregir sus
-  denominaciones. Fuente: [MEF PCGE 2019](https://www.mef.gob.pe/contenidos/conta_publ/pcge/PCGE_2019.pdf).
-- **Plantilla CSV** genera un ejemplo editable con `codigo,nombre,imputable,activa`
+- En la sesión de la empresa, abre **Plan contable**. El catálogo de cada
+  nueva empresa inicia vacío. Registra tus propias cuentas mediante **Nueva
+  cuenta** o **Importar plan CSV**. No hay precargas de cuentas.
+- **Eliminar cuenta** permite eliminar una cuenta seleccionada que no tenga
+  subcuentas, clasificaciones, asientos ni movimientos de cartera.
+- **Vaciar plan contable** elimina todas las cuentas de la empresa activa
+  previa confirmación; se bloquea si existen clasificaciones o asientos
+  contables, sin eliminar datos de otros módulos ni de otras empresas.
+  Las actualizaciones no eliminan automáticamente catálogos existentes.
+- **Plantilla CSV** genera solo los encabezados `codigo,nombre,imputable,activa`
   (1/0 para los dos últimos campos). La importación agrega todas las cuentas
   o rechaza el lote sin sobrescribir las existentes. Las cuentas de más de
   dos dígitos requieren su superior inmediato como agrupación. Solo cuentas
@@ -712,9 +717,8 @@ reemplazo o presentación en SUNAT.
 
 ### Libro Diario local (fase 4)
 
-1. En **Plan contable**, si ya existe un catálogo, usar **Completar cuentas del
-   diario** para incorporar únicamente las cuentas comerciales e IGV faltantes
-   (selección orientativa PCGE 2019). Nunca sustituye las existentes.
+1. En **Plan contable**, registrar las cuentas comerciales e IGV requeridas
+   mediante **Nueva cuenta** o **Importar plan CSV**, incluyendo sus grupos.
 2. En **Comprobantes > Ver comprobantes registrados**, revisar el período y
    asignar la cuenta principal a cada comprobante.
 3. Abrir **Libro Diario**, elegir el período y **Preparar asientos**. Seleccionar
@@ -786,9 +790,9 @@ RUC o documento, filtrar pendientes, vencidos o liquidados y exportar a Excel.
 Para registrar un cobro o pago efectivamente realizado: consultar al día de
 hoy, seleccionar el documento, escoger fecha (no posterior a hoy ni anterior
 al reconocimiento o último movimiento), cuenta imputable de efectivo del grupo
-10 de la empresa, importe y referencia. Revisar y confirmar el asiento. Para
-planes previos, **Plan contable → Completar cuentas del diario** permite
-incorporar las cuentas 101/1041 y sus grupos faltantes sin sustituir cuentas.
+10 de la empresa, importe y referencia. Revisar y confirmar el asiento. Antes de operar,
+registrar las cuentas de efectivo necesarias y sus grupos en **Plan contable**,
+mediante **Nueva cuenta** o **Importar plan CSV**.
 No se presume disponibilidad bancaria ni se ordenan transferencias.
 
 El Diario y Mayor incluyen dos líneas de liquidación con identificador CP-n:

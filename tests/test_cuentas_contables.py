@@ -16,7 +16,7 @@ from backend.app.main import app
 from backend.app.models.empresa import Empresa
 from backend.app.models.comprobante import Comprobante
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
-from desktop.app.services.plan_contable import cuentas_iniciales
+from tests.fixtures_plan_contable import cuentas_iniciales
 from tests.local_api_client import LocalTestClient
 
 PER = "202612"
@@ -43,6 +43,7 @@ class CuentasTests(unittest.TestCase):
             with Operations.context(MigrationContext.configure(conn)):
                 migration.upgrade()
                 import_module("backend.migrations.versions.d2e5a71c9b40_libro_diario_local").upgrade()
+                import_module("backend.migrations.versions.e4a9c71b2d60_movimientos_cartera").upgrade()
             self.assertIn("cuentas_contables", inspect(conn).get_table_names())
             self.assertIn("clasificaciones_contables", inspect(conn).get_table_names())
         with Session(self.engine) as db:
@@ -76,6 +77,52 @@ class CuentasTests(unittest.TestCase):
 
     def set_cuenta(self, docs=None, codigo="6011", **opts):
         return self.client.put(self.clasif(**opts), json={"documentos": docs or [DOC], "cuenta": codigo})
+
+    def test_empresas_vacias_y_vaciado_aislado(self):
+        for empresa in (7, 8, 9):
+            self.assertEqual(self.client.get(self.catalogo(empresa)).json(), [])
+        self.agregar((7, 8))
+        original = self.client.get(self.catalogo()).json()
+        # Rechaza una confirmación desactualizada incluso si conserva la cantidad.
+        obsoleto = [dict(c) for c in original]
+        obsoleto[0]["nombre"] = "Otro nombre"
+        r = self.client.post(self.catalogo()+"/vaciar", json={"cuentas": obsoleto})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.client.get(self.catalogo()).json(), original)
+        with LocalTestClient(app, authorized=False) as client:
+            self.assertEqual(client.post(self.catalogo()+"/vaciar", json={"cuentas": original}).status_code, 401)
+        r = self.client.post(self.catalogo()+"/vaciar", json={"cuentas": original})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), [])
+        self.assertEqual(self.client.get(self.catalogo(8)).json(), original)
+        self.assertEqual(self.client.get(self.catalogo(9)).json(), [])
+        # El plan vuelve a aceptar cuentas del usuario y no recupera las iniciales.
+        self.agregar(cuentas=[cuenta("99")])
+        self.assertEqual(self.client.get(self.catalogo()).json(), [cuenta("99")])
+
+    def test_vaciar_no_elimina_clasificaciones(self):
+        self.agregar()
+        self.assertEqual(self.set_cuenta().status_code, 200)
+        original = self.client.get(self.catalogo()).json()
+        r = self.client.post(self.catalogo()+"/vaciar", json={"cuentas": original})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("cuentas asignadas", r.json()["detail"])
+        self.assertEqual(self.client.get(self.catalogo()).json(), original)
+        self.assertEqual(len(self.client.get(self.clasif()).json()["clasificaciones"]), 1)
+
+    def test_eliminar_cuenta_protege_jerarquia_clasificacion_y_empresa(self):
+        cuentas = [cuenta("60", False), cuenta("601", False), cuenta("6011"), cuenta("6012")]
+        self.agregar((7, 8), cuentas)
+        self.assertEqual(self.set_cuenta().status_code, 200)
+        for c in cuentas[:3]:
+            r = self.client.post(self.catalogo()+"/"+c["codigo"]+"/eliminar", json=c)
+            self.assertEqual(r.status_code, 409, r.text)
+        r = self.client.post(self.catalogo()+"/6012/eliminar", json=dict(cuentas[3], nombre="Otro"))
+        self.assertEqual(r.status_code, 409)
+        r = self.client.post(self.catalogo()+"/6012/eliminar", json=cuentas[3])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), cuentas[:3])
+        self.assertEqual(self.client.get(self.catalogo(8)).json(), cuentas)
 
     def test_catalogo_independiente_y_jerarquia(self):
         self.agregar()

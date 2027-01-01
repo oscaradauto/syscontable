@@ -10,7 +10,6 @@ from openpyxl import load_workbook
 
 from backend.app.core.diario import propuesta_ordinaria, huella_json
 from desktop.app.services.libro_diario_export import guardar_diario_excel
-from desktop.app.services.plan_contable import cuentas_diario_faltantes
 
 
 def cuenta(codigo, nombre=None):
@@ -92,9 +91,3 @@ class DiarioMotorTests(unittest.TestCase):
                 self.assertEqual(sum(ws[f"N{i}"].value for i in range(2,5)),118)
             finally:
                 wb.close()
-
-    def test_plan_solo_agrega_cuentas_faltantes(self):
-        faltantes = cuentas_diario_faltantes([{"codigo":"40111"},{"codigo":"12"}])
-        self.assertNotIn("40111",{x["codigo"] for x in faltantes})
-        self.assertNotIn("12",{x["codigo"] for x in faltantes})
-        self.assertIn("1212",{x["codigo"] for x in faltantes})

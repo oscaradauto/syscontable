@@ -18,7 +18,7 @@ from backend.app.models.comprobante import Comprobante
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
 from backend.app.models.libro_diario import AsientoContable
 from tests.local_api_client import LocalTestClient
-from desktop.app.services.plan_contable import cuentas_iniciales
+from tests.fixtures_plan_contable import cuentas_iniciales
 
 PER = "202612"
 
@@ -91,6 +91,26 @@ class DiarioApiTests(unittest.TestCase):
     def confirmar(self, result, libro="rvie",empresa=1, **kw):
         seleccion=[{"comprobante_id":f["comprobante_id"],"huella":f["huella"]} for f in result["filas"] if f["estado"]=="LISTO"]
         return self.client.post(self.url(empresa)+"/confirmar",json=self.datos(libro,**kw)|dict(confirmado=True,seleccion=seleccion))
+
+    def test_vaciar_plan_protege_asientos_aun_sin_clasificacion(self):
+        self.crear(1)
+        self.assertEqual(self.confirmar(self.preview()).status_code, 200)
+        # Simula una BD histórica sin la clasificación preparatoria, pero
+        # con asiento inmutable: también se debe bloquear el vaciado.
+        with Session(self.engine) as db:
+            db.query(ClasificacionContable).filter_by(empresa_id=1).delete()
+            db.commit()
+        url = "/api/v1/empresas/1/plan-contable"
+        original = self.client.get(url).json()
+        r = self.client.post(url+"/vaciar", json={"cuentas": original})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Libro Diario", r.json()["detail"])
+        self.assertEqual(self.client.get(url).json(), original)
+        self.assertEqual(len(self.client.get(self.url()).json()["asientos"]), 1)
+        usada = next(c for c in original if c["codigo"] == "1212")
+        r = self.client.post(url+"/1212/eliminar", json=usada)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Libro Diario", r.json()["detail"])
 
     def test_registro_compra_venta_sin_duplicados_ni_sunat(self):
         self.crear(1)
@@ -230,6 +250,11 @@ class DiarioApiTests(unittest.TestCase):
         r=self.client.post(url,json=datos)
         self.assertEqual(r.status_code,200,r.text)
         mid=r.json()["movimiento_id"]
+        catalogo="/api/v1/empresas/1/plan-contable"
+        cuenta=next(c for c in self.client.get(catalogo).json() if c["codigo"]=="1041")
+        protegida=self.client.post(catalogo+"/1041/eliminar",json=cuenta)
+        self.assertEqual(protegida.status_code,409,protegida.text)
+        self.assertIn("cobros o pagos",protegida.json()["detail"])
         self.assertTrue(self.client.post(url,json=datos).json()["repetido"])
         self.assertEqual(self.client.post(url,json=self._cartera_datos()).status_code,409)
         self.assertEqual(self.client.post(url,json=self._cartera_datos(mid,importe="80")).status_code,400)

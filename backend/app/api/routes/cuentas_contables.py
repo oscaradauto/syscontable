@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
-from backend.app.schemas.cuenta_contable import AsignarCuenta, CuentaDatos, CuentasLote
+from backend.app.schemas.cuenta_contable import AsignarCuenta, CuentaDatos, CuentasLote, VaciarPlan
 from backend.app.services.cuenta_contable_service import CuentaContableService, CuentaConflictError
 
 router = APIRouter()
@@ -33,11 +33,23 @@ def agregar(empresa_id: int, datos: CuentasLote, db: Session = Depends(get_db)):
     return _run(CuentaContableService(db).guardar, empresa_id, datos.cuentas)
 
 
+@router.post("/{empresa_id}/plan-contable/vaciar")
+def vaciar(empresa_id: int, datos: VaciarPlan, db: Session = Depends(get_db)):
+    return _run(CuentaContableService(db).vaciar, empresa_id, datos.cuentas)
+
+
 @router.put("/{empresa_id}/plan-contable/{codigo}")
 def editar(empresa_id: int, codigo: str, datos: CuentaDatos, db: Session = Depends(get_db)):
     if datos.codigo != codigo:
         raise HTTPException(400, "El código de una cuenta no se puede cambiar.")
     return _run(CuentaContableService(db).guardar, empresa_id, [datos], editar=True)
+
+
+@router.post("/{empresa_id}/plan-contable/{codigo}/eliminar")
+def eliminar(empresa_id: int, codigo: str, datos: CuentaDatos, db: Session = Depends(get_db)):
+    if datos.codigo != codigo:
+        raise HTTPException(400, "El código no corresponde a la cuenta seleccionada.")
+    return _run(CuentaContableService(db).eliminar, empresa_id, datos)
 
 
 @router.get("/{empresa_id}/clasificacion-contable/{libro}/{periodo}")

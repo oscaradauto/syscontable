@@ -17,6 +17,11 @@ class CuentasLote(BaseModel):
     cuentas: list[CuentaDatos] = Field(min_length=1, max_length=5000)
 
 
+class VaciarPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cuentas: list[CuentaDatos] = Field(min_length=1, max_length=5000)
+
+
 class DocumentoCuenta(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
     tipo: str = Field(max_length=2)

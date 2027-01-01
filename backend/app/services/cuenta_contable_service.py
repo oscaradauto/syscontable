@@ -1,13 +1,14 @@
 """Clasificaciones preparatorias; no modifica comprobantes ni llama a SUNAT."""
 from datetime import datetime, timezone
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.cuentas_contables import identidad_documento
 from backend.app.core.diario import huella_json
-from backend.app.models.libro_diario import AsientoContable
+from backend.app.models.libro_diario import AsientoContable, LineaAsiento
+from backend.app.models.cartera import MovimientoCartera
 from backend.app.models.cuenta_contable import CuentaContable, ClasificacionContable
 from backend.app.models.empresa import Empresa
 from backend.app.models.comprobante import Comprobante
@@ -96,6 +97,66 @@ class CuentaContableService:
         except IntegrityError as exc:
             self.db.rollback()
             raise CuentaConflictError("No se guardaron las cuentas. Actualiza el catálogo e inténtalo nuevamente.") from exc
+        return self.listar(empresa_id)
+
+    def eliminar(self, empresa_id, datos):
+        self._empresa(empresa_id, escribir=True)
+        try:
+            actual = self._catalogo(empresa_id)
+            codigo = datos.codigo
+            cuenta = actual.get(codigo)
+            if cuenta is None:
+                raise LookupError("No se encontró la cuenta contable.")
+            if cuenta_dict(cuenta) != datos.model_dump():
+                raise CuentaConflictError("La cuenta cambió. Actualiza el listado antes de eliminarla.")
+            if any(k != codigo and k.startswith(codigo) for k in actual):
+                raise CuentaConflictError("La cuenta tiene subcuentas. Elimina primero las subcuentas que no estén en uso.")
+            if self.db.scalar(select(ClasificacionContable.cuenta_codigo).where(
+                    ClasificacionContable.empresa_id == empresa_id,
+                    ClasificacionContable.cuenta_codigo == codigo).limit(1)) is not None:
+                raise CuentaConflictError("La cuenta está asignada a comprobantes y no se puede eliminar.")
+            if self.db.scalar(select(LineaAsiento.cuenta_codigo).join(AsientoContable).where(
+                    AsientoContable.empresa_id == empresa_id,
+                    LineaAsiento.cuenta_codigo == codigo).limit(1)) is not None:
+                raise CuentaConflictError("La cuenta tiene movimientos en el Libro Diario y no se puede eliminar.")
+            if self.db.scalar(select(MovimientoCartera.id).join(AsientoContable).where(
+                    AsientoContable.empresa_id == empresa_id,
+                    or_(MovimientoCartera.cuenta_efectivo == codigo,
+                        MovimientoCartera.cuenta_comercial == codigo)).limit(1)) is not None:
+                raise CuentaConflictError("La cuenta tiene cobros o pagos registrados y no se puede eliminar.")
+            self.db.delete(cuenta)
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise CuentaConflictError("La cuenta está en uso y no se eliminó.") from exc
+        except Exception:
+            self.db.rollback()
+            raise
+        return self.listar(empresa_id)
+
+    def vaciar(self, empresa_id, cuentas):
+        """Vacía solo un catálogo expresamente confirmado, sin actividad contable."""
+        self._empresa(empresa_id, escribir=True)
+        try:
+            actual = self._catalogo(empresa_id)
+            esperado = [c.model_dump() for c in cuentas]
+            if sorted(esperado, key=lambda c: c["codigo"]) != [cuenta_dict(c) for c in actual.values()]:
+                raise CuentaConflictError("El plan cambió desde la última consulta. Actualiza y revisa antes de vaciarlo.")
+            if self.db.scalar(select(ClasificacionContable.cuenta_codigo).where(
+                    ClasificacionContable.empresa_id == empresa_id).limit(1)) is not None:
+                raise CuentaConflictError("No se puede vaciar el plan: existen comprobantes con cuentas asignadas. No se eliminó ninguna cuenta.")
+            if self.db.scalar(select(AsientoContable.id).where(
+                    AsientoContable.empresa_id == empresa_id).limit(1)) is not None:
+                raise CuentaConflictError("No se puede vaciar el plan: existen asientos en el Libro Diario. No se eliminó ninguna cuenta.")
+            for cuenta in actual.values():
+                self.db.delete(cuenta)
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise CuentaConflictError("El plan está en uso. No se eliminó ninguna cuenta.") from exc
+        except Exception:
+            self.db.rollback()
+            raise
         return self.listar(empresa_id)
 
     def clasificaciones(self, empresa_id, libro, periodo):

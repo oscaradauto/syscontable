@@ -1,5 +1,6 @@
 import unittest
-from desktop.app.services.plan_contable import leer_plan_csv, cuentas_iniciales
+from desktop.app.services.plan_contable import leer_plan_csv
+from tests.fixtures_plan_contable import cuentas_iniciales
 from backend.app.core.cuentas_contables import identidad_documento, identidades_elegibles
 
 

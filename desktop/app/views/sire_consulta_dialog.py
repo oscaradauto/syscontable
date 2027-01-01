@@ -208,7 +208,7 @@ class SireConsultaDialog(QDialog):
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
         cuentas = QHBoxLayout()
-        self.plan_button = QPushButton("Plan contable")
+        self.plan_button = QPushButton("Abrir plan contable")
         self.plan_button.clicked.connect(self._plan)
         self.recargar_cuentas = QPushButton("Actualizar cuentas")
         self.recargar_cuentas.clicked.connect(self._cargar_cuentas)
@@ -307,9 +307,12 @@ class SireConsultaDialog(QDialog):
         try:
             self._aplicar_cuentas(self.api.consultar_clasificaciones(
                 self.empresa_id, self.consulta.libro, self.consulta.periodo))
-            self.message.setText("Doble clic en Cuenta contable para asignar individualmente. Marca casillas y pulsa Asignar cuenta a seleccionados. "
-                                 + ("Compras: cuenta de gasto o activo según corresponda." if self.consulta.libro == "rce"
-                                    else "Ventas: cuenta de ingreso según corresponda."))
+            if not any(c["activa"] and c["imputable"] for c in self._catalogo):
+                self.message.setText("No hay cuentas activas e imputables. Abre Plan contable para registrar tus cuentas antes de asignarlas.")
+            else:
+                self.message.setText("Doble clic en Cuenta contable para asignar individualmente. Marca casillas y pulsa Asignar cuenta a seleccionados. "
+                                     + ("Compras: cuenta de gasto o activo según corresponda." if self.consulta.libro == "rce"
+                                        else "Ventas: cuenta de ingreso según corresponda."))
         except (SunatApiError, ValueError) as exc:
             self._cuentas_cargadas = False
             self.consulta.clasificaciones_consultadas = False
@@ -382,7 +385,9 @@ class SireConsultaDialog(QDialog):
         self.asignar_todos.setVisible(bool(self.api is not None and self.empresa_id is not None
                                            and self.consulta.documentos and normalizado))
         elegibles = [i for i, k in enumerate(self._identidades) if k is not None]
-        self.asignar_todos.setEnabled(bool(self._cuentas_cargadas and not self._task and elegibles))
+        self.asignar_todos.setEnabled(bool(self._cuentas_cargadas and not self._task and elegibles
+                                          and (any(c["activa"] and c["imputable"] for c in self._catalogo)
+                                               or any(self.consulta.documentos[i]["cuenta_contable"] for i in elegibles))))
         self.contabilizar_button.setEnabled(bool(self._puede_contabilizar and self._cuentas_cargadas
                                                   and not self._task and normalizado
                                                   and any(d.get("cuenta_contable") for d in self.consulta.documentos)))

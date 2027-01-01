@@ -290,7 +290,7 @@ class CarteraView(QWidget):
         self._resultado=r
         self._filtrar()
         self.message.setText("Para registrar movimientos consulta al día de hoy." if self.al.date()!=QDate.currentDate()
-                             else "Completa cuentas del Diario en Plan contable si faltan cuentas de efectivo (10)."
+                             else "Registra las cuentas de efectivo (grupo 10) en Plan contable para poder registrar movimientos."
                              if not r["cuentas"] else "")
 
     def _plan(self):

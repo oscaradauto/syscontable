@@ -85,6 +85,12 @@ class SunatApiClient:
     def agregar_cuentas(self, empresa_id, cuentas):
         return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable", json={"cuentas": cuentas})
 
+    def vaciar_plan_contable(self, empresa_id, cuentas):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable/vaciar", json={"cuentas": cuentas})
+
+    def eliminar_cuenta(self, empresa_id, cuenta):
+        return self._request("POST", f"/api/v1/empresas/{empresa_id}/plan-contable/{cuenta['codigo']}/eliminar", json=cuenta)
+
     def editar_cuenta(self, empresa_id, cuenta):
         return self._request("PUT", f"/api/v1/empresas/{empresa_id}/plan-contable/{cuenta['codigo']}", json=cuenta)
 
