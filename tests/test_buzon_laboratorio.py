@@ -1,0 +1,128 @@
+import importlib.util
+import json
+import os
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
+
+from desktop.app.services import buzon_laboratorio as lab
+
+
+class BuzonLabTests(unittest.TestCase):
+    def test_barrera_detalle_autowrite_y_dominios(self):
+        base = f"https://{lab.BUZON_HOST}{lab.BUZON_ROOT}visor/"
+        for path, method, tipo in [
+            ("obtenerDetalleNotiMen?codigoMensaje=123", "GET", "xhr"),
+            ("obtener%44etalleNotiMen", "GET", "document"),
+            ("eliminar", "POST", "xhr"), ("actualizar", "GET", "fetch"),
+            ("descargarAdjunto", "GET", "document"),
+            ("listNotiMenPag", "POST", "xhr"),
+        ]:
+            self.assertFalse(lab.permitir_solicitud(base + path, method, tipo))
+        self.assertFalse(lab.permitir_solicitud(base.replace(lab.BUZON_HOST, "ejemplo.invalid") + "listNotiMenPag", "GET", "xhr"))
+        self.assertTrue(lab.permitir_solicitud(base, "GET", "document"))
+        self.assertTrue(lab.permitir_solicitud(base + "listNotiMenPag?tipoMsj=2", "GET", "fetch"))
+        self.assertTrue(lab.permitir_solicitud(base + "ajax/listarCarpetas", "GET", "xhr"))
+        self.assertTrue(lab.permitir_solicitud(f"https://{lab.LOGIN_HOST}/login", "POST", "document"))
+
+    def test_interpreta_campos_y_no_infiere_leido(self):
+        d = {"total": 4, "records": 85, "rows": [{"codMensaje": 9, "desAsunto": "Aviso\x1b[31m\nprueba", "fecPublica": "01/01/2027", "cantidadArchAdj": 2, "indEstado": 1}]}
+        r = lab.interpretar_listado(d, 2, 1)
+        self.assertEqual((r.total, r.records), (4, 85))
+        self.assertEqual(r.mensajes[0].estado, "1")
+        self.assertNotIn("\x1b", r.mensajes[0].asunto)
+        self.assertEqual(r.mensajes[0].adjuntos, 2)
+        self.assertEqual(lab.interpretar_listado({"rows": []}, 1, 1).mensajes, ())
+        for bad in ({}, {"rows": [{"codMensaje": None}]}, None):
+            with self.assertRaises(lab.BuzonLabError):
+                lab.interpretar_listado(bad, 2, 1)
+
+    def test_parametros_y_origen(self):
+        self.assertEqual(lab.parametros_listado(1, 1)["tipoMsj"], "1")
+        self.assertEqual(lab.parametros_listado(2, 2)["page"], "2")
+        with self.assertRaises(ValueError):
+            lab.parametros_listado(2, 5)
+        frame = Mock(url="https://ww1.sunat.gob.pe.ejemplo.invalid/ol-ti-itvisornoti/visor/")
+        with self.assertRaises(lab.BuzonLabError):
+            lab.consultar_pagina(frame, 1, 1)
+        frame.evaluate.assert_not_called()
+
+    def test_error_autenticacion_no_se_interpreta_como_buzon_vacio(self):
+        frame = Mock(url=f"https://{lab.BUZON_HOST}{lab.BUZON_ROOT}visor/")
+        for respuesta in ({"status": 401}, {"status": 200, "invalid": True}, {"status": 0}):
+            frame.evaluate.return_value = respuesta
+            with self.assertRaises(lab.BuzonLabError):
+                lab.consultar_pagina(frame, 2, 1)
+
+    @patch.object(lab, "sleep")
+    def test_paginacion_acotada_se_detiene_en_repeticion(self, _):
+        def fake(frame, tipo, pagina):
+            return lab.Listado(tipo, pagina, 25, 1, (lab.Mensaje("1", "Aviso", "", 0, ""),))
+        with patch.object(lab, "consultar_pagina", side_effect=fake) as call:
+            self.assertEqual(len(lab.consultar_bandejas(object(), 4)), 4)
+            self.assertEqual(call.call_count, 4)
+
+
+@unittest.skipUnless(os.environ.get("SYSCONTABLE_BUZON_E2E") == "1" and importlib.util.find_spec("playwright"), "Prueba opcional con Playwright y Edge")
+class BuzonBrowserOfflineTests(unittest.TestCase):
+    def test_navegacion_y_listado_en_navegador_real_con_portal_simulado(self):
+        from playwright.sync_api import sync_playwright
+        fake_ruc = "20999999999"
+        seen = []
+        logged_in = False
+        # Interceptar absolutamente todo tráfico: este test nunca llama a SUNAT.
+        def mock_portal(route):
+            nonlocal logged_in
+            req = route.request
+            p = urlsplit(req.url)
+            seen.append((p.hostname, p.path, req.method))
+            response = ""
+            if p.hostname == lab.MENU_HOST and p.path == lab.MENU_PATH:
+                if req.method == "POST":
+                    logged_in = True
+                if not logged_in:
+                    response = f'<script>location.replace("https://{lab.LOGIN_HOST}/login")</script>'
+                elif "exe=buzon" in p.query:
+                    response = f'<iframe src="https://{lab.BUZON_HOST}{lab.BUZON_ROOT}visor/"></iframe>'
+                else:
+                    response = f'<p>Bienvenido</p><p>RUC: {fake_ruc}</p><a>Buzón Electrónico</a>'
+            elif p.hostname == lab.LOGIN_HOST:
+                response = f'''<form method="POST" action="{lab.MENU_URL}">
+                <input name="ruc" placeholder="RUC"><input name="usuario" placeholder="Usuario">
+                <input name="clave" type="password" placeholder="Contraseña">
+                <button type="submit">Iniciar sesión</button></form>'''
+            elif p.hostname == lab.BUZON_HOST and p.path == lab.BUZON_ROOT + "visor/":
+                response = '''<p>Buzon</p><script>
+                fetch('obtenerDetalleNotiMen?codigoMensaje=99').catch(()=>{});
+                fetch('actualizar', {method:'POST'}).catch(()=>{});
+                </script>'''
+            elif p.hostname == lab.BUZON_HOST and p.path == lab.LIST_PATH:
+                tipo = int(parse_qs(p.query)["tipoMsj"][0])
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({"rows": [{"codMensaje": tipo, "desAsunto": "Prueba sintética"}], "records": 1}))
+                return
+            else:
+                route.abort()
+                return
+            route.fulfill(status=200, content_type="text/html; charset=utf-8", body=response)
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="msedge", headless=True)
+            try:
+                context = browser.new_context(service_workers="block", accept_downloads=False)
+                context.route("**/*", mock_portal)
+                bloqueos = lab.instalar_barrera(context)
+                frame, identity = lab.conectar_sol(context.new_page(), fake_ruc, "FICTICIO", "solo-prueba-sintetica")
+                self.assertTrue(identity)
+                resultados = lab.consultar_bandejas(frame)
+                self.assertEqual([r.tipo for r in resultados], [2, 1])
+                self.assertEqual([len(r.mensajes) for r in resultados], [1, 1])
+                self.assertGreaterEqual(bloqueos["detalle"], 1)
+                self.assertGreaterEqual(bloqueos["otros"], 1)
+                self.assertFalse(any("obtenerDetalle" in r[1] or "actualizar" in r[1] for r in seen))
+                context.close()
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,27 @@
+name: Buzon laboratorio
+on:
+  push:
+    branches: [modulo-buzon-sunat]
+    paths:
+      - 'desktop/app/services/buzon_laboratorio.py'
+      - 'scripts/probar_buzon_sunat.py'
+      - 'requirements-buzon-lab.txt'
+      - 'tests/test_buzon_laboratorio.py'
+      - '.github/workflows/buzon-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulacion:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    env:
+      SYSCONTABLE_BUZON_E2E: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-buzon-lab.txt
+      - name: Test de navegador con portal ficticio, sin credenciales reales
+        run: python -m unittest discover -s tests -p test_buzon_laboratorio.py -v
