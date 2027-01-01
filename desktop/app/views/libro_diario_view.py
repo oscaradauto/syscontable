@@ -77,9 +77,11 @@ def _detalle(parent, propuesta, encabezado):
 
 
 class DiarioPrepararDialog(QDialog):
-    def __init__(self, empresa_id, periodo, api, parent=None):
+    def __init__(self, empresa_id, periodo, api, parent=None, *, libro_fijo=None, comprobante_ids=None):
         super().__init__(parent)
         self.empresa_id, self.periodo, self.api = empresa_id, periodo, api
+        self.libro_fijo = libro_fijo
+        self.comprobante_ids = frozenset(comprobante_ids) if comprobante_ids is not None else None
         self._task = None
         self._catalogo = []
         self._filas = []
@@ -98,6 +100,9 @@ class DiarioPrepararDialog(QDialog):
         self.libro = QComboBox()
         self.libro.addItem("Compras · RCE", "rce")
         self.libro.addItem("Ventas · RVIE", "rvie")
+        if libro_fijo is not None:
+            self.libro.setCurrentIndex(self.libro.findData(libro_fijo))
+            self.libro.setEnabled(False)
         self.contra = QComboBox()
         self.igv = QComboBox()
         self.fecha_manual = QCheckBox("Usar una fecha contable específica para el lote")
@@ -249,6 +254,7 @@ class DiarioPrepararDialog(QDialog):
         n = sum(f["estado"] == "LISTO" for f in self._filas)
         for w in (self.libro, self.contra, self.igv, self.fecha_manual, self.plan, self.table, self.close_button):
             w.setEnabled(libre)
+        self.libro.setEnabled(libre and self.libro_fijo is None)
         self.fecha.setEnabled(libre and self.fecha_manual.isChecked())
         self.preview.setEnabled(libre and self.contra.currentData() is not None)
         self.todos.setEnabled(libre and len(self._seleccion) < min(n, MAX_SELECCION))
@@ -319,8 +325,9 @@ class DiarioPrepararDialog(QDialog):
                 or not isinstance(result.get("filas"), list)):
             self._error("Respuesta no corresponde a la empresa, libro o período.")
             return
-        self._filas = result["filas"]
-        n = result["listos"]
+        self._filas = [f for f in result["filas"] if self.comprobante_ids is None
+                       or f["comprobante_id"] in self.comprobante_ids]
+        n = sum(f["estado"] == "LISTO" for f in self._filas)
         registrados = sum(f["estado"] == "REGISTRADO" for f in self._filas)
         _texto(self.message, f"{n} listos · {registrados} registrados · {len(self._filas)-n-registrados} para revisar. Doble clic para revisar las líneas del asiento.")
         self._render()

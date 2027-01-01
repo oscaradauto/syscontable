@@ -30,12 +30,16 @@ class _Task(QRunnable):
 
 
 class SireImportDialog(QDialog):
-    def __init__(self, consulta, api, empresa_id, parent=None):
+    def __init__(self, consulta, api, empresa_id, parent=None, *, contabilizar=False):
         super().__init__(parent)
         self.consulta, self.api, self.empresa_id = consulta, api, empresa_id
+        self.contabilizar = contabilizar
+        self.comprobante_ids = set()
+        self._existentes = set()
         self.filas, self.seleccion, self.huella = [], set(), None
         self.importados, self._page, self._task = 0, 0, None
-        self.setWindowTitle("Importar a " + ("ventas" if consulta.libro == "rvie" else "compras"))
+        self.setWindowTitle("Seleccionar comprobantes para contabilizar" if contabilizar else
+                            "Importar a " + ("ventas" if consulta.libro == "rvie" else "compras"))
         self.resize(1120, 650)
         layout = QVBoxLayout(self)
         title = QLabel(f"{consulta.libro.upper()} · {consulta.periodo} · RUC {consulta.ruc}")
@@ -71,7 +75,7 @@ class SireImportDialog(QDialog):
         self.next = QPushButton("Siguiente")
         self.next.clicked.connect(lambda: self._navegar(1))
         self.page = QLabel()
-        self.all = QPushButton("Seleccionar nuevos")
+        self.all = QPushButton("Seleccionar aptos" if contabilizar else "Seleccionar nuevos")
         self.all.clicked.connect(lambda: self._seleccionar(True))
         self.none = QPushButton("Desmarcar")
         self.none.clicked.connect(lambda: self._seleccionar(False))
@@ -79,7 +83,7 @@ class SireImportDialog(QDialog):
             nav.addWidget(w)
         layout.addLayout(nav)
         actions = QHBoxLayout()
-        self.save = QPushButton("Guardar seleccionados en MySQL")
+        self.save = QPushButton("Continuar a asientos" if contabilizar else "Guardar seleccionados en MySQL")
         self.save.setObjectName("primary")
         self.save.clicked.connect(self._save)
         self.close_button = QPushButton("Cerrar")
@@ -90,6 +94,13 @@ class SireImportDialog(QDialog):
         for w in self.findChildren(QPushButton):
             w.setAutoDefault(False)
         self._render()
+        if contabilizar:
+            label.setText("Selecciona los comprobantes que deseas contabilizar. Solo se importarán los nuevos; "
+                          "los que coinciden con MySQL se reutilizarán. Después podrás revisar y confirmar los asientos.")
+
+    def _elegible(self, f):
+        return f["estado"] == "NUEVO" or (self.contabilizar and f["estado"] == "YA_REGISTRADO"
+                                           and type(f.get("comprobante_id")) is int)
 
     def _moneda(self, *_):
         self.huella, self.filas, self.seleccion, self._page = None, [], set(), 0
@@ -102,7 +113,7 @@ class SireImportDialog(QDialog):
         for i,f in enumerate(rows):
             check = QTableWidgetItem()
             check.setData(Qt.ItemDataRole.UserRole, f["fila"])
-            check.setFlags((Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable) if f["estado"] == "NUEVO" else Qt.ItemFlag.NoItemFlags)
+            check.setFlags((Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable) if self._elegible(f) else Qt.ItemFlag.NoItemFlags)
             check.setCheckState(Qt.CheckState.Checked if f["fila"] in self.seleccion else Qt.CheckState.Unchecked)
             self.table.setItem(i, 0, check)
             vals = (f'{f["tipo"]} / {f["serie"]}-{f["numero"]}', f["contraparte"], f["fecha"], f["total"],
@@ -121,7 +132,7 @@ class SireImportDialog(QDialog):
 
     def _controls(self):
         libre = self._task is None
-        nuevos = sum(f["estado"] == "NUEVO" for f in self.filas)
+        nuevos = sum(self._elegible(f) for f in self.filas)
         self.page.setText(f"{len(self.seleccion)} seleccionados · Página {self._page+1}/{max(1,(len(self.filas)+PAGE-1)//PAGE)}")
         self.soles.setEnabled(libre)
         self.preview.setEnabled(libre and self.soles.isChecked())
@@ -147,7 +158,7 @@ class SireImportDialog(QDialog):
             self._controls()
 
     def _seleccionar(self, todos):
-        self.seleccion = {f["fila"] for f in self.filas if f["estado"] == "NUEVO"} if todos else set()
+        self.seleccion = {f["fila"] for f in self.filas if self._elegible(f)} if todos else set()
         self._render()
 
     def _start(self, fn, callback):
@@ -179,10 +190,19 @@ class SireImportDialog(QDialog):
     def _save(self):
         if self._task or not self.huella or not self.seleccion:
             return
-        if QMessageBox.question(self, "Confirmar importación local",
-                                f"Registrar {len(self.seleccion)} comprobante(s) en MySQL para el RUC {self.consulta.ruc} y período {self.consulta.periodo}. ¿Continuar?") != QMessageBox.StandardButton.Yes:
+        filas = [f for f in self.filas if f["fila"] in self.seleccion and self._elegible(f)]
+        seleccion = sorted(f["fila"] for f in filas if f["estado"] == "NUEVO")
+        self._existentes = {f["comprobante_id"] for f in filas if f["estado"] == "YA_REGISTRADO"}
+        if self.contabilizar and not seleccion and self._existentes:
+            self.comprobante_ids = set(self._existentes)
+            self.accept()
             return
-        huella, seleccion = self.huella, sorted(self.seleccion)
+        if not seleccion:
+            return
+        if QMessageBox.question(self, "Confirmar importación local",
+                                f"Registrar {len(seleccion)} comprobante(s) nuevos en MySQL para el RUC {self.consulta.ruc} y período {self.consulta.periodo}. ¿Continuar?") != QMessageBox.StandardButton.Yes:
+            return
+        huella = self.huella
         self.message.setText("Revalidando y guardando comprobantes en MySQL...")
         self._start(lambda: self.api.importar_consulta_sire(self.empresa_id, self.consulta,
                                                            huella=huella, seleccion=seleccion), self._save_done)
@@ -196,6 +216,16 @@ class SireImportDialog(QDialog):
             self.message.setText(error + " Vuelve a previsualizar antes de reintentar.")
         else:
             self.importados += result["importados"]
+            if self.contabilizar:
+                ids = result.get("comprobante_ids")
+                if (not isinstance(ids, list) or len(ids) != result["importados"]
+                        or any(type(i) is not int or i <= 0 for i in ids)):
+                    self.message.setText("Comprobantes guardados, pero no se identificaron para contabilizar. "
+                                         "Actualiza la API y vuelve a previsualizar.")
+                    return
+                self.comprobante_ids = self._existentes | set(ids)
+                self.accept()
+                return
             self.message.setText(f'{result["importados"]} comprobante(s) guardados. Consulta el módulo Comprobantes. No se modificó SUNAT.')
             QMessageBox.information(self, "Importación local", self.message.text())
             self.accept()

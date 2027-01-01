@@ -2,13 +2,15 @@
 import csv
 import tempfile
 import unittest
+from types import SimpleNamespace
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
 from desktop.app.services.cpe_batch import (
     CAMPOS, MAX_DOCUMENTOS, MAX_BYTES, PENDIENTE, cargar_archivo_lote,
-    consultar_lote, guardar_plantilla, guardar_resultados, leer_lote,
+    consultar_lote, guardar_plantilla, guardar_resultados, leer_lote, lote_desde_sire,
 )
 from desktop.app.services.sunat_api_client import SunatApiError
 
@@ -20,6 +22,33 @@ NO_EXISTE = {"success": True, "data": {"estadoCp": "0"}}
 
 
 class CpeBatchTests(unittest.TestCase):
+    def test_carga_sire_distingue_emisor_ventas_y_compras(self):
+        doc = dict(tipo="01", serie="F001", numero="00000039", numero_final="",
+                   tipo_documento="6", contraparte="20987654321", fecha_emision="2023-12-15",
+                   moneda="PEN", total=Decimal("112304.54"))
+        c = SimpleNamespace(libro="rvie", ruc="20610190554", documentos=[doc])
+        filas, omitidos = lote_desde_sire(c, [0])
+        self.assertEqual(omitidos, [])
+        self.assertEqual(filas[0]["numRuc"], c.ruc)
+        self.assertEqual(filas[0]["numero"], 39)
+        self.assertEqual(filas[0]["fechaEmision"], "15/12/2023")
+        self.assertEqual(filas[0]["monto"], "112304.54")
+        c.libro = "rce"
+        self.assertEqual(lote_desde_sire(c, [0])[0][0]["numRuc"], doc["contraparte"])
+
+    def test_carga_sire_no_inventa_importes_ni_omite_en_silencio(self):
+        d = dict(tipo="01", serie="F001", numero="1", tipo_documento="6",
+                 contraparte="20987654321", fecha_emision="2023-12-15", moneda="PEN", total="118.00")
+        docs = [d, dict(d, numero="2", moneda="USD"), dict(d, numero="3", total="-118.00"),
+                dict(d, numero="4", numero_final="5"), dict(d, numero="6", tipo_documento="1")]
+        c = SimpleNamespace(libro="rce", ruc="20610190554", documentos=docs)
+        filas, omitidos = lote_desde_sire(c, range(len(docs)))
+        self.assertEqual(len(filas), 1)
+        self.assertEqual([n for n, _ in omitidos], [2, 3, 4, 5])
+        c.documentos = [dict(d, numero=str(i+1)) for i in range(MAX_DOCUMENTOS+1)]
+        with self.assertRaisesRegex(ValueError, "Selecciona hasta"):
+            lote_desde_sire(c, range(len(c.documentos)))
+
     def test_importa_csv_y_excel_pegado_normaliza_datos(self):
         filas = leer_lote("\ufeff" + CSV)
         self.assertEqual(filas[0], {

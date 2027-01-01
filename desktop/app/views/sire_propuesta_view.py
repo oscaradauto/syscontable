@@ -142,6 +142,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         super().__init__(parent)
         self.api, self.empresa_id, self.libro, self.periodo = api, empresa_id, libro, periodo
         self.simulado = simulado
+        self.seleccionar_cpe = None
+        self.abrir_al_terminar = False
         self._db_label = "SQLite de prueba" if simulado else "MySQL"
         self._busy = False
         self._task = None
@@ -287,7 +289,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.scope.setObjectName("muted")
         layout.addWidget(self.scope)
         decision_row = QHBoxLayout()
-        decision_row.addWidget(QLabel("Decisión de trabajo:"))
+        self.decision_label = QLabel("Decisión de trabajo:")
+        decision_row.addWidget(self.decision_label)
         self.decision = QComboBox()
         self.decision.addItem("Selecciona una decisión", None)
         self.decision.addItem("Aceptar propuesta", "ACEPTAR")
@@ -304,7 +307,7 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.export_button = QPushButton("Exportar candidatos CSV")
         self.export_button.clicked.connect(self._exportar_candidatos)
         pages.insertWidget(1, self.export_button)
-        self.consulta_button = QPushButton("Ver y descargar propuesta SUNAT")
+        self.consulta_button = QPushButton("Ver comprobantes y contabilizar")
         self.consulta_button.setObjectName("primary")
         self.consulta_button.clicked.connect(self._mostrar_consulta)
         pages.insertWidget(0, self.consulta_button)
@@ -639,6 +642,8 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.detail_button.setVisible(self.table.rowCount() > 0)
         self.previous.setVisible(len(self._filtered) > POR_PAGINA)
         self.next.setVisible(len(self._filtered) > POR_PAGINA)
+        if self.seleccionar_cpe:
+            self.modo_cpe()
 
     def _clear(self):
         self._comparison = None
@@ -725,6 +730,9 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
                 except (ValueError, TypeError):
                     self.message.setText(self.message.text() + " El archivo original no está disponible; puedes exportar los campos comparados.")
             self._anotar("Consultar propuesta", "Comparación completada", self.ticket.text().strip())
+            self.message.setText(self.message.text() + " Pulsa " + self.consulta_button.text() + " para abrir el registro con sus cuentas contables.")
+            if self.abrir_al_terminar and not self.simulado:
+                self._mostrar_consulta()
 
     def _open_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Abrir propuesta SUNAT", "", "Propuesta SUNAT (*.txt *.zip)")
@@ -796,6 +804,15 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         self.scope.setText(result["criterio_local"] + " Coincide solo en identidad, fecha, moneda, base, IGV y total. Verifica que el ticket/archivo no tenga filtros.")
         self._filter_rows()
 
+    def modo_cpe(self):
+        self.setWindowTitle("Consultar propuesta para carga CPE")
+        self.consulta_button.setText("Seleccionar comprobantes para CPE")
+        for w in (self.file_button, self.resume_button, self.history_button, self.operations_button,
+                  self.prepare_button, self.review_button, self.validation_button, self.preview_button,
+                  self.zip_button, self.report_button, self.decision_label, self.decision, self.save_button, self.preflight_button,
+                  self.export_button, self.decision_message):
+            w.hide()
+
     def _mostrar_consulta(self):
         if self._busy or self._comparison is None or self._recuperado or self.simulado:
             return
@@ -806,7 +823,10 @@ class SirePropuestaDialog(QDialog, _HistorialLocal):
         except (ValueError, OSError) as exc:
             self.message.setText(f"No se pudo abrir el detalle de la propuesta: {exc}")
             return
-        SireConsultaDialog(consulta, self, api=self.api, empresa_id=self.empresa_id).exec()
+        kwargs = {"seleccionar_cpe": self.seleccionar_cpe} if self.seleccionar_cpe else {}
+        result = SireConsultaDialog(consulta, self, api=self.api, empresa_id=self.empresa_id, **kwargs).exec()
+        if self.seleccionar_cpe and result == QDialog.DialogCode.Accepted:
+            self.accept()
 
     def _filter_rows(self, *_):
         if not self._comparison:
@@ -1006,6 +1026,8 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self.api, self.empresa_id, self.libro, self.periodo = api, empresa_id, libro, periodo
         self._busy = False
         self._task = None
+        self.seleccionar_cpe = None
+        self.abrir_al_terminar = False
         self._archivo = None
         self._ruc = ""
         self._extension = "zip"
@@ -1049,7 +1071,7 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self.save_button = QPushButton("Guardar ZIP")
         self.save_button.clicked.connect(self._save)
         controls.addWidget(self.save_button)
-        self.consulta_button = QPushButton("Ver y descargar comprobantes")
+        self.consulta_button = QPushButton("Ver comprobantes y contabilizar")
         self.consulta_button.setObjectName("primary")
         self.consulta_button.clicked.connect(self._mostrar_consulta)
         controls.addWidget(self.consulta_button)
@@ -1081,6 +1103,8 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self.consulta_button.setVisible(disponible)
         self.consulta_button.setEnabled(not self._busy and disponible)
         self.save_button.setText("Guardar ZIP original" if self._extension == "zip" else "Guardar TXT original")
+        if self.seleccionar_cpe:
+            self.modo_cpe()
 
     def _moneda_changed(self, *_):
         self.ticket.clear()
@@ -1170,9 +1194,17 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         self._archivo = data
         self._ruc = str(result.get("ruc") or "")
         self._extension = "zip" if is_zipfile(BytesIO(data)) else "txt"
-        self.message.setText("Registro listo. Pulsa Ver y descargar comprobantes para revisar el detalle y exportar TXT o Excel.")
+        self.message.setText("Registro listo. Abre los comprobantes para revisar sus cuentas contables y exportar TXT o Excel.")
         self._anotar("Consultar registro", "Archivo recibido", self.ticket.text().strip())
         self._buttons()
+        if self.abrir_al_terminar:
+            self._mostrar_consulta()
+
+    def modo_cpe(self):
+        self.setWindowTitle("Consultar registro para carga CPE")
+        self.consulta_button.setText("Seleccionar comprobantes para CPE")
+        self.save_button.hide()
+        self.history_button.hide()
 
     def _mostrar_consulta(self):
         if self._busy or self._archivo is None:
@@ -1183,8 +1215,14 @@ class SireRegistroDialog(QDialog, _HistorialLocal):
         except (ValueError, OSError) as exc:
             self.message.setText(f"No se pudo abrir el detalle del registro: {exc}")
             return
-        SireConsultaDialog(consulta, self, mostrar_zip=False, api=self.api, empresa_id=self.empresa_id,
-                           permitir_importar=self.libro != "rce" or self.moneda.currentData() == "PEN").exec()
+        if self.seleccionar_cpe and self.libro == "rce" and self.moneda.currentData() != "PEN":
+            self.message.setText("Para CPE solicita un registro RCE en PEN; no se convertirán importes.")
+            return
+        kwargs = {"seleccionar_cpe": self.seleccionar_cpe} if self.seleccionar_cpe else {}
+        result = SireConsultaDialog(consulta, self, mostrar_zip=False, api=self.api, empresa_id=self.empresa_id,
+                           permitir_importar=self.libro != "rce" or self.moneda.currentData() == "PEN", **kwargs).exec()
+        if self.seleccionar_cpe and result == QDialog.DialogCode.Accepted:
+            self.accept()
 
     def _save(self):
         if self._archivo is None or self._busy:

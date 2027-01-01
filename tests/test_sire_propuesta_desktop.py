@@ -183,6 +183,57 @@ class DesktopTests(unittest.TestCase):
         self.api.consultar_propuesta_sire.assert_called_once_with(7,"rvie",PERIODO,TICKET)
         self.assertEqual(len(self.api.method_calls), 2)
 
+    def test_cuenta_individual_y_masiva_en_propuesta_y_presentado(self):
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
+        from desktop.app.services.sire_descarga import preparar_consulta, CAMPOS
+        from PySide6.QtWidgets import QDialog, QMessageBox
+        for libro, origen in (("rvie", "PROPUESTA NO PRESENTADA"), ("rce", "REGISTRO PRESENTADO")):
+            consulta = preparar_consulta(libro, PERIODO, RUC, origen, TICKET,
+                                         zip_txt(txt(libro) + txt(libro, numero="2")))
+            base = {"ruc": RUC, "periodo": PERIODO, "libro": libro,
+                    "cuentas": [{"codigo": "70321", "nombre": "Servicios", "activa": True, "imputable": True}],
+                    "clasificaciones": []}
+            self.api.consultar_clasificaciones.return_value = base
+            dialog = SireConsultaDialog(consulta, self.view, api=self.api, empresa_id=7)
+            dialog.show()
+            self.assertEqual(dialog.table.horizontalHeader().visualIndex(CAMPOS.index("cuenta_contable")), 5)
+            self.assertFalse(dialog.contabilizar_button.isEnabled())
+            with patch.object(dialog, "_asignar") as asignar:
+                dialog._detalle(dialog.table.item(0, CAMPOS.index("cuenta_contable")))
+                asignar.assert_called_once_with([0])
+                asignar.reset_mock()
+                dialog.asignar_todos.click()
+                asignar.assert_called_once_with([0, 1])
+            dialog.close()
+
+    def test_ticket_listo_abre_comprobantes_en_flujo_de_periodos(self):
+        self.view.abrir_al_terminar = True
+        self.view.ticket.setText(TICKET)
+        original = zip_txt(txt())
+        self.api.consultar_propuesta_sire.return_value = {
+            "ticket": TICKET, "listo": True, "comparacion": comparacion(),
+            "archivo_b64": b64encode(original).decode()}
+        with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
+            self.view.check_button.click()
+            self.esperar()
+            dialog.return_value.exec.assert_called_once()
+            self.assertEqual(dialog.call_args.args[0].paquete, original)
+
+    def test_registro_modo_cpe_conserva_callback_al_consultar_ticket(self):
+        self.view.close()
+        self.view = SireRegistroDialog(self.api, 7, "rce", PERIODO)
+        self.view.seleccionar_cpe = Mock()
+        self.view.abrir_al_terminar = True
+        self.view.modo_cpe()
+        self.view.ticket.setText(TICKET)
+        self.api.consultar_registro_rce.return_value = {
+            "ticket": TICKET, "listo": True, "empresa_id": 7, "periodo": PERIODO,
+            "libro": "rce", "ruc": RUC, "archivo_b64": b64encode(zip_txt(txt("rce"))).decode()}
+        with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
+            self.view.check_button.click()
+            self.esperar()
+            self.assertIs(dialog.call_args.kwargs["seleccionar_cpe"], self.view.seleccionar_cpe)
+
     def test_propuesta_descarga_original_y_exporta_solo_sunat(self):
         original = zip_txt(txt()+txt(numero="2"))
         self.view.ticket.setText(TICKET)

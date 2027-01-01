@@ -71,6 +71,7 @@ class ImportacionSireTests(unittest.TestCase):
         r = self.call(data, huella=p["huella"], seleccion=[1])
         self.assertEqual(r.status_code, 200, r.text)
         row = self.rows()[0]
+        self.assertEqual(r.json()["comprobante_ids"], [row.id])
         self.assertEqual(row.origen, "SIRE")
         self.assertEqual(row.periodo_tributario, PERIODO)
         self.assertEqual(row.importe_total, Decimal("118"))
@@ -78,6 +79,7 @@ class ImportacionSireTests(unittest.TestCase):
         self.assertIsNone(row.datos_sire)
         p2 = self.preview(data, origen="REGISTRO PRESENTADO")
         self.assertEqual(p2["filas"][0]["estado"], "YA_REGISTRADO")
+        self.assertEqual(p2["filas"][0]["comprobante_id"], row.id)
         self.assertEqual(self.call(data, huella=p["huella"], seleccion=[1]).status_code, 409)
         self.assertEqual(len(self.rows()), 1)
 

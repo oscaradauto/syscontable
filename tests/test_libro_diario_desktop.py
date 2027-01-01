@@ -2,6 +2,7 @@
 import os
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtCore import QThreadPool
@@ -74,6 +75,49 @@ class DiarioDesktopTests(unittest.TestCase):
             "libro":"rvie","cuenta_contrapartida":"1212","cuenta_igv":"40111","fecha_contable":None,
             "confirmado":True,"seleccion":[{"comprobante_id":10,"huella":"a"*64}]})
         self.api.ejecutar_operacion_sire.assert_not_called()
+
+    def test_importacion_para_contabilizar_reutiliza_existente_y_guarda_solo_nuevo(self):
+        from desktop.app.views.sire_import_dialog import SireImportDialog
+        c = SimpleNamespace(libro="rvie", periodo="202612", ruc="20111111111")
+        d = SireImportDialog(c, self.api, 7, contabilizar=True)
+        self.widgets.append(d)
+        comun = dict(tipo="01", serie="F001", contraparte="20987654321",
+                     fecha="15/12/2026", total="118", detalle="")
+        filas = [dict(comun, fila=1, numero="1", estado="YA_REGISTRADO", comprobante_id=10),
+                 dict(comun, fila=2, numero="2", estado="NUEVO"),
+                 dict(comun, fila=3, numero="3", estado="REVISAR")]
+        d.soles.setChecked(True)
+        d._preview_done({"filas": filas, "huella": "a"*64, "nuevos": 1}, "")
+        d.all.click()
+        self.assertEqual(d.seleccion, {1, 2})
+        self.api.importar_consulta_sire.return_value = {"importados": 1, "comprobante_ids": [11]}
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            d.save.click()
+            self.wait()
+        self.assertEqual(d.comprobante_ids, {10, 11})
+        self.api.importar_consulta_sire.assert_called_once_with(7, c, huella="a"*64, seleccion=[2])
+
+    def test_desde_sire_limita_asientos_a_ids_seleccionados(self):
+        respuesta = self.api.preparar_diario.return_value
+        respuesta["filas"].append(dict(respuesta["filas"][0], comprobante_id=11, numero="999"))
+        respuesta["listos"] = 2
+        d = DiarioPrepararDialog(7, "202612", self.api, libro_fijo="rvie", comprobante_ids={10})
+        self.widgets.append(d)
+        d.show()
+        self.assertFalse(d.libro.isEnabled())
+        self.assertEqual(d.libro.currentData(), "rvie")
+        d.contra.setCurrentIndex(d.contra.findData("1212"))
+        d.igv.setCurrentIndex(d.igv.findData("40111"))
+        d.preview.click()
+        self.wait()
+        self.assertEqual(d.table.rowCount(), 1)
+        d.todos.click()
+        d.revisado.setChecked(True)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            d.save.click()
+            self.wait()
+        self.assertEqual(self.api.confirmar_diario.call_args.args[2]["seleccion"],
+                         [{"comprobante_id": 10, "huella": "a"*64}])
 
     def test_consulta_y_cambio_de_periodo_limpia_exportacion(self):
         v=LibroDiarioView(7,self.api)

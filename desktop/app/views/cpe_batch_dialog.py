@@ -4,13 +4,13 @@ from threading import Event
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar,
+    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar, QMessageBox,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QAbstractItemView,
 )
 
 from desktop.app.services.cpe_batch import (
     KEYS, MAX_DOCUMENTOS, PENDIENTE, cargar_archivo_lote, consultar_lote,
-    guardar_plantilla, guardar_resultados, leer_lote,
+    guardar_plantilla, guardar_resultados, leer_lote, lote_desde_sire,
 )
 
 
@@ -53,7 +53,8 @@ class CpeBatchDialog(QDialog):
         self.template_button = QPushButton("Guardar plantilla CSV")
         self.load_button = QPushButton("Cargar CSV")
         self.paste_button = QPushButton("Pegar tabla de Excel")
-        for button, slot in ((self.template_button, self._plantilla),
+        self.sire_button = QPushButton('Traer desde SIRE')
+        for button, slot in ((self.sire_button, self._traer_sire), (self.template_button, self._plantilla),
                              (self.load_button, self._cargar),
                              (self.paste_button, self._pegar)):
             button.clicked.connect(slot)
@@ -105,7 +106,7 @@ class CpeBatchDialog(QDialog):
                 if self.resultados[i][0] in ("Pendiente", "Error de consulta")]
 
     def _controles(self):
-        for button in (self.load_button, self.paste_button, self.template_button, self.close_button):
+        for button in (self.load_button, self.paste_button, self.template_button, self.sire_button, self.close_button):
             button.setEnabled(not self.busy)
         self.start_button.setEnabled(not self.busy and bool(self._pendientes()))
         self.stop_button.setEnabled(self.busy)
@@ -126,6 +127,61 @@ class CpeBatchDialog(QDialog):
             self._mostrar_lote(leer_lote(QApplication.clipboard().text()))
         except ValueError as error:
             self.status.setText(f"No se cargó el nuevo lote: {error} Se conserva la lista anterior.")
+
+    def _traer_sire(self):
+        if self.busy:
+            return
+        from desktop.app.views.sire_periodos_view import SirePeriodosView
+
+        class SelectorSire(QDialog):
+            def reject(dialog):
+                if not dialog.view.is_busy:
+                    super().reject()
+
+            def closeEvent(dialog, event):
+                if dialog.view.is_busy:
+                    event.ignore()
+                else:
+                    super().closeEvent(event)
+
+        dialog = SelectorSire(self)
+        dialog.setWindowTitle("Traer compras o ventas desde SIRE")
+        dialog.resize(1100, 730)
+        layout = QVBoxLayout(dialog)
+        dialog.view = SirePeriodosView(self.empresa_id, self.api, dialog, seleccionar_cpe=self._recibir_sire)
+        layout.addWidget(dialog.view)
+        cerrar = QPushButton("Cancelar")
+        cerrar.clicked.connect(dialog.reject)
+        dialog.view.busy_changed.connect(lambda busy: cerrar.setEnabled(not busy))
+        layout.addWidget(cerrar)
+        dialog.exec()
+
+    def _recibir_sire(self, consulta, indices, parent):
+        if self.busy:
+            return False
+        try:
+            filas, omitidos = lote_desde_sire(consulta, indices)
+        except ValueError as exc:
+            QMessageBox.warning(parent, "Carga desde SIRE", str(exc))
+            return False
+        if not filas:
+            QMessageBox.warning(parent, "Carga desde SIRE", "No hay comprobantes aptos. " +
+                                ("\n" + omitidos[0][1] if omitidos else ""))
+            return False
+        resumen = (f"{len(filas)} comprobante(s) de {consulta.libro.upper()} · {consulta.periodo}. "
+                   f"{len(omitidos)} omitido(s).")
+        motivos = "\n".join(f"Fila {n}: {motivo}" for n, motivo in omitidos[:5])
+        if len(omitidos) > 5:
+            motivos += "\nHay más filas omitidas."
+        if QMessageBox.question(parent, "Confirmar carga CPE",
+                resumen + ("\n" + motivos if motivos else "") +
+                "\nVerifica que el importe sea el total original de cada CPE. "
+                "Se reemplazará el lote actual; no se consultará SUNAT todavía. ¿Continuar?"
+                ) != QMessageBox.StandardButton.Yes:
+            return False
+        self._mostrar_lote(filas)
+        self.status.setText(resumen + " Revisa los datos y pulsa Consultar pendientes.")
+        return True
 
     def _mostrar_lote(self, filas):
         if self.busy:

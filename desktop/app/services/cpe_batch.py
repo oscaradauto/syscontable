@@ -85,6 +85,41 @@ def leer_lote(texto):
         raise ValueError("CSV inválido. Revisa los separadores y las comillas.") from None
 
 
+def lote_desde_sire(consulta, indices):
+    """Convertir únicamente filas individuales con emisor e importe verificables."""
+    from backend.app.core.cuentas_contables import identidades_elegibles
+    if consulta.libro not in ("rvie", "rce") or not consulta.documentos:
+        raise ValueError("No hay comprobantes interpretados de SIRE.")
+    indices = sorted(set(indices))
+    if not indices or any(i < 0 or i >= len(consulta.documentos) for i in indices):
+        raise ValueError("Selecciona comprobantes de la consulta.")
+    claves = identidades_elegibles(consulta.libro, consulta.documentos)
+    filas, omitidos, vistos = [], [], set()
+    for i in indices:
+        d = consulta.documentos[i]
+        try:
+            if claves[i] is None:
+                raise ValueError("Identidad ambigua o rango de comprobantes.")
+            if d.get("moneda") != "PEN":
+                raise ValueError("Moneda distinta de PEN; verifica el importe original.")
+            if consulta.libro == "rce" and str(d.get("tipo_documento", "")).lstrip("0") != "6":
+                raise ValueError("El proveedor no está identificado por RUC.")
+            emisor = consulta.ruc if consulta.libro == "rvie" else d.get("contraparte")
+            datos = preparar_consulta_cpe(str(emisor or ""), str(d.get("tipo") or ""),
+                str(d.get("serie") or ""), str(d.get("numero") or "").lstrip("0"),
+                _fecha_lote(str(d.get("fecha_emision") or "")), d.get("total"))
+            key = tuple(datos[k] for k in KEYS[:4])
+            if key in vistos:
+                raise ValueError("Comprobante duplicado.")
+            vistos.add(key)
+            filas.append(datos)
+        except ValueError as exc:
+            omitidos.append((i + 1, str(exc)))
+    if len(filas) > MAX_DOCUMENTOS:
+        raise ValueError(f"Hay {len(filas)} comprobantes válidos. Selecciona hasta {MAX_DOCUMENTOS} por lote.")
+    return filas, omitidos
+
+
 def cargar_archivo_lote(path):
     with Path(path).open("rb") as archivo:
         contenido = archivo.read(MAX_BYTES + 1)

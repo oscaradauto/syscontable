@@ -2,7 +2,7 @@
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -47,10 +47,11 @@ class SirePeriodosView(QWidget):
 
     busy_changed = Signal(bool)
 
-    def __init__(self, empresa_id, api_client, parent=None):
+    def __init__(self, empresa_id, api_client, parent=None, *, seleccionar_cpe=None):
         super().__init__(parent)
         self.empresa_id = empresa_id
         self.api = api_client
+        self.seleccionar_cpe = seleccionar_cpe
         self._ejercicios = ()
         self._libro_resultado = None
         self._anio_preferido = None
@@ -359,4 +360,10 @@ class SirePeriodosView(QWidget):
             dialog = SirePropuestaDialog(self.api, self.empresa_id, libro, cell.text(), estado.text(), self)
         else:
             return
-        dialog.exec()
+        dialog.abrir_al_terminar = True
+        if self.seleccionar_cpe is not None:
+            dialog.seleccionar_cpe = self.seleccionar_cpe
+            dialog.modo_cpe()
+        resultado = dialog.exec()
+        if self.seleccionar_cpe is not None and resultado == QDialog.DialogCode.Accepted:
+            self.parentWidget().accept()

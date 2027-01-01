@@ -199,7 +199,7 @@ class SireImportacionService:
             if existente.periodo_tributario != periodo:
                 f.update(estado="REVISAR", detalle="Ya existe en otro período o sin período asignado.")
             elif all(getattr(existente,c) == getattr(f["_datos"],c) for c in campos):
-                f.update(estado="YA_REGISTRADO", detalle="Coincide con un comprobante local; no se modifica.")
+                f.update(estado="YA_REGISTRADO", detalle="Coincide con un comprobante local; no se modifica.", comprobante_id=existente.id)
             else:
                 f.update(estado="REVISAR", detalle="Ya existe un comprobante local con diferencias; no se sobrescribe.")
         return huella, filas
@@ -220,12 +220,17 @@ class SireImportacionService:
         if any(i not in elegibles for i in seleccion):
             raise SireImportConflict("Cambió la elegibilidad de una fila; no se guardó ninguna. Vuelve a previsualizar.")
         try:
+            guardados = []
             for i in seleccion:
                 f = elegibles[i]
                 datos = f["_datos"].model_dump(exclude={"origen", "archivo_origen"})
-                self.db.add(Comprobante(empresa_id=empresa_id, **datos, origen="SIRE",
+                comprobante = Comprobante(empresa_id=empresa_id, **datos, origen="SIRE",
                                        archivo_origen=f["_fuente"]["archivo"], fuente_sire=f["_fuente"],
-                                       estado="REGISTRADO"))
+                                       estado="REGISTRADO")
+                self.db.add(comprobante)
+                guardados.append(comprobante)
+            self.db.flush()
+            ids = [c.id for c in guardados]
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
@@ -233,4 +238,4 @@ class SireImportacionService:
         except Exception:
             self.db.rollback()
             raise
-        return {"importados": len(seleccion)}
+        return {"importados": len(seleccion), "comprobante_ids": ids}
