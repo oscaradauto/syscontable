@@ -6,6 +6,7 @@ import warnings
 
 from desktop.app.services.buzon_laboratorio import (
     BuzonLabError, conectar_sol, consultar_bandejas, instalar_barrera, MAX_PAGES,
+    categoria_error_navegador, origen_diagnostico,
 )
 
 
@@ -39,23 +40,34 @@ def main(argv=None) -> int:
 
     bloqueos = None
     rutas_bloqueadas = set()
+    etapa = "Preparando navegador"
+    origen = "sin página"
+
+    def informar(nombre):
+        nonlocal etapa
+        etapa = nombre
+        print(f"Etapa: {nombre}...", flush=True)
+
     try:
         with sync_playwright() as pw:
+            informar("Iniciando navegador")
             browser = pw.chromium.launch(channel=args.navegador, headless=not args.visible)
             try:
                 # Perfil nuevo y temporal por prueba. Sin almacenamiento de
                 # estado, service workers, capturas ni descargas.
+                informar("Creando contexto privado")
                 context = browser.new_context(service_workers="block", accept_downloads=False)
+                page = None
                 try:
                     bloqueos = instalar_barrera(context, rutas_bloqueadas)
                     page = context.new_page()
                     print("Conectando al menú SOL oficial...", flush=True)
-                    frame, identidad = conectar_sol(page, ruc, usuario, clave, visible=args.visible)
+                    frame, identidad = conectar_sol(page, ruc, usuario, clave, visible=args.visible, progreso=informar)
                     clave = ""
                     print("Menú SOL autenticado y visor localizado.", flush=True)
                     print("RUC del menú verificado." if identidad else
                           "Sesión nueva para el RUC ingresado; el menú no mostró un RUC verificable independientemente.")
-                    print("Consultando las dos bandejas, sin abrir mensajes...", flush=True)
+                    informar("Consultando las dos bandejas sin abrir mensajes")
                     listados = consultar_bandejas(frame, args.paginas)
                     for tipo in (2, 1):
                         registros = [pagina for pagina in listados if pagina.tipo == tipo]
@@ -74,22 +86,27 @@ def main(argv=None) -> int:
                     print("\nPRUEBA DE LISTADO COMPLETADA. No se solicitaron detalles ni adjuntos.")
                     return 0
                 finally:
+                    origen = origen_diagnostico(page)
                     context.close()
             finally:
                 browser.close()
     except BuzonLabError as ex:
         print(f"Prueba detenida: {ex}")
+        print(f"Etapa: {etapa}. Origen: {origen}.")
         return 1
-    except BrowserError:
+    except BrowserError as ex:
         # La excepción de Playwright puede incluir URLs y argumentos de fill.
         # Nunca imprimirla ni registrarla con datos de autenticación.
-        print("No se pudo completar la interacción con el navegador. Verifica que Edge/Chrome esté instalado y prueba --visible si SUNAT requiere intervención.")
+        print(f"No se pudo completar la interacción. Categoría: {categoria_error_navegador(ex)}.")
+        print(f"Etapa: {etapa}. Origen: {origen}.")
+        print("Si el problema es una validación de SUNAT, prueba --visible. No desactives las comprobaciones de seguridad del navegador.")
         return 1
     except KeyboardInterrupt:
         print("Prueba cancelada.")
         return 2
     except Exception:
-        print("La prueba se detuvo por una respuesta inesperada. No se muestran detalles técnicos que puedan contener datos privados.")
+        print("La prueba se detuvo por una respuesta inesperada. No se muestran datos privados.")
+        print(f"Etapa: {etapa}. Origen: {origen}.")
         return 1
     finally:
         clave = ""

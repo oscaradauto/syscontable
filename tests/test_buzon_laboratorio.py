@@ -54,6 +54,27 @@ class BuzonLabTests(unittest.TestCase):
             with self.assertRaises(lab.BuzonLabError):
                 lab.consultar_pagina(frame, 2, 1)
 
+    def test_diagnostico_no_publica_credenciales_ni_urls(self):
+        error = RuntimeError("Page.goto net::ERR_CONNECTION_RESET https://ejemplo.invalid/?clave=no-publicar")
+        self.assertEqual(lab.categoria_error_navegador(error), "ERR_CONNECTION_RESET")
+        self.assertEqual(lab.categoria_error_navegador(RuntimeError("fill('no-publicar')")), "INTERACCION_NO_COMPLETADA")
+        self.assertEqual(lab.origen_diagnostico(Mock(url="https://api-seguridad.sunat.gob.pe/login?token=no-publicar")), lab.LOGIN_HOST)
+        self.assertNotIn("no-publicar", lab.origen_diagnostico(Mock(url="https://ejemplo.invalid/?token=no-publicar")))
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "Playwright opcional")
+    def test_navegacion_no_reintenta_ni_ignora_error_tls(self):
+        from playwright.sync_api import Error
+        page = Mock(url=lab.MENU_URL)
+        page.goto.side_effect = Error("Page.goto: net::ERR_CERT_AUTHORITY_INVALID")
+        with self.assertRaises(Error):
+            lab._navegar_portal(page, lab.MENU_URL, visible=True)
+        page.goto.assert_called_once_with(lab.MENU_URL, wait_until="commit", timeout=45000)
+        page.goto.reset_mock()
+        page.goto.side_effect = Error("Page.goto: net::ERR_ABORTED")
+        page.url = f"https://{lab.LOGIN_HOST}/login"
+        lab._navegar_portal(page, lab.MENU_URL, visible=False)
+        page.goto.assert_called_once_with(lab.MENU_URL, wait_until="commit", timeout=45000)
+
     @patch.object(lab, "sleep")
     def test_paginacion_acotada_se_detiene_en_repeticion(self, _):
         def fake(frame, tipo, pagina):
@@ -111,7 +132,10 @@ class BuzonBrowserOfflineTests(unittest.TestCase):
                 context = browser.new_context(service_workers="block", accept_downloads=False)
                 context.route("**/*", mock_portal)
                 bloqueos = lab.instalar_barrera(context)
-                frame, identity = lab.conectar_sol(context.new_page(), fake_ruc, "FICTICIO", "solo-prueba-sintetica")
+                etapas = []
+                frame, identity = lab.conectar_sol(context.new_page(), fake_ruc, "FICTICIO", "solo-prueba-sintetica", progreso=etapas.append)
+                self.assertIn("Enviando credenciales una sola vez", etapas)
+                self.assertIn("Abriendo visor del buzón con barrera de lectura", etapas)
                 self.assertTrue(identity)
                 resultados = lab.consultar_bandejas(frame)
                 self.assertEqual([r.tipo for r in resultados], [2, 1])

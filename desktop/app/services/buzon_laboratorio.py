@@ -202,11 +202,73 @@ def _menu_autenticado(page) -> bool:
     return False
 
 
-def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False):
+# No publicar excepciones de Playwright: pueden contener la URL de login,
+# argumentos de fill, cookies u otros datos personales. Solo categorías fijas.
+ERRORES_RED = frozenset({
+    "ERR_ABORTED", "ERR_CONNECTION_RESET", "ERR_NAME_NOT_RESOLVED",
+    "ERR_CERT_AUTHORITY_INVALID", "ERR_CERT_DATE_INVALID", "ERR_CERT_COMMON_NAME_INVALID",
+    "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_PROXY_CONNECTION_FAILED",
+    "ERR_TUNNEL_CONNECTION_FAILED", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED",
+    "ERR_BLOCKED_BY_CLIENT", "ERR_BLOCKED_BY_RESPONSE", "ERR_HTTP_RESPONSE_CODE_FAILURE",
+    "ERR_INTERNET_DISCONNECTED", "ERR_TOO_MANY_REDIRECTS", "ERR_SSL_PROTOCOL_ERROR",
+    "ERR_ADDRESS_UNREACHABLE", "ERR_NETWORK_CHANGED", "ERR_EMPTY_RESPONSE", "ERR_FAILED",
+})
+
+
+def categoria_error_navegador(error: Exception) -> str:
+    for codigo in re.findall(r"net::(ERR_[A-Z_]{1,70})", str(error)):
+        if codigo in ERRORES_RED:
+            return codigo
+    if type(error).__name__ == "TimeoutError":
+        return "TIEMPO_DE_ESPERA_AGOTADO"
+    if type(error).__name__ == "TargetClosedError":
+        return "VENTANA_O_NAVEGADOR_CERRADO"
+    return "INTERACCION_NO_COMPLETADA"
+
+
+def origen_diagnostico(page) -> str:
+    """Identifica la superficie, nunca imprime URLs, rutas, queries ni hashes."""
+    if page is None:
+        return "sin página"
+    try:
+        for host in (MENU_HOST, LOGIN_HOST, BUZON_HOST):
+            if _origen(page.url, host):
+                return host
+        return "origen no reconocido o página interna del navegador"
+    except Exception:
+        return "origen no disponible"
+
+
+def _navegar_portal(page, url, *, visible: bool):
+    from playwright.sync_api import Error as BrowserError
+    try:
+        # Esperar el inicio del documento, no todos los recursos del portal.
+        # La siguiente fase espera los indicadores visibles de autenticación.
+        respuesta = page.goto(url, wait_until="commit", timeout=45000)
+    except BrowserError as error:
+        if categoria_error_navegador(error) != "ERR_ABORTED":
+            raise
+        # Un redirect del propio portal puede interrumpir la navegación.
+        # No volver a emitir el login ni aceptar destinos ajenos a SUNAT.
+        if not _esperar(lambda: any(_origen(page.url, h) for h in (MENU_HOST, LOGIN_HOST, BUZON_HOST)),
+                         5, lambda: page.wait_for_timeout(250)):
+            raise
+        return
+    if respuesta is not None and respuesta.status >= 400:
+        if not visible or respuesta.status not in (401, 403):
+            raise BuzonLabError(f"El portal respondió HTTP {respuesta.status} durante la navegación.")
+        # En modo visible una pantalla de validación oficial puede resolverse
+        # de manera manual; no cambiar UA, TLS, ni protecciones del portal.
+
+
+def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = False, progreso=None):
     if not re.fullmatch(r"[0-9]{11}", ruc) or not usuario.strip() or not clave:
         raise BuzonLabError("RUC o credenciales incompletos.")
-    page.goto(MENU_URL, wait_until="domcontentloaded", timeout=45000)
     from playwright.sync_api import Error as BrowserError
+
+    def etapa(nombre):
+        if progreso is not None:
+            progreso(nombre)
 
     def durante_navegacion(check):
         try:
@@ -217,37 +279,48 @@ def conectar_sol(page, ruc: str, usuario: str, clave: str, *, visible: bool = Fa
     def esperar_browser():
         page.wait_for_timeout(250)
 
+    etapa("Abriendo menú SOL")
+    _navegar_portal(page, MENU_URL, visible=visible)
+    etapa("Buscando formulario oficial")
     formulario = _esperar(lambda: durante_navegacion(lambda: _formulario(page)), 25, esperar_browser)
     if formulario is not None:
         frame, campos, boton = formulario
+        etapa("Formulario reconocido; completando credenciales")
         # Comprobar origen de nuevo antes de cada llenado, y antes de enviar.
         for campo, valor in zip(campos, (ruc, usuario.strip(), clave)):
             if not _origen(frame.url, LOGIN_HOST):
                 raise BuzonLabError("Cambió el origen del formulario SOL; no se enviaron más datos.")
-            campo.fill(valor, timeout=5000)
+            campo.fill(valor, timeout=10000)
         if not _origen(frame.url, LOGIN_HOST):
             raise BuzonLabError("Cambió el origen del formulario SOL; no se envió el formulario.")
-        boton.click(timeout=5000)
+        etapa("Enviando credenciales una sola vez")
+        boton.click(timeout=10000, no_wait_after=True)
     elif not visible:
         raise BuzonLabError("No se reconoció el formulario oficial de SOL. Prueba con --visible.")
     if visible and formulario is None:
         print("Completa el acceso SOL manualmente en el navegador visible para el RUC solicitado.", flush=True)
     if visible:
         print("Si SUNAT solicita una validación, complétala en la ventana oficial para el mismo RUC.", flush=True)
+    etapa("Esperando menú autenticado")
     if not _esperar(lambda: durante_navegacion(lambda: _menu_autenticado(page)), 120 if visible else 35, esperar_browser):
         raise BuzonLabError("No se confirmó el acceso al menú SOL. Verifica credenciales o validación requerida; no se reintentó el envío.")
+    etapa("Comprobando identidad del menú")
     # Identidad independiente cuando el menú muestra el RUC como tal.
     texto_menu = page.locator("body").inner_text(timeout=5000)
     rucs_visibles = set(re.findall(r"\bRUC\s*:\s*([0-9]{11})\b", texto_menu, re.I))
     if rucs_visibles and rucs_visibles != {ruc}:
         raise BuzonLabError("El RUC visible del menú no corresponde al seleccionado; se detuvo la prueba.")
     identidad_confirmada = ruc in rucs_visibles
+    etapa("Abriendo visor del buzón con barrera de lectura")
     # Acceso conocido por la propia interfaz SOL del usuario. La barrera ya
     # está instalada y evita la apertura automática de mensajes.
-    page.goto(BUZON_URL, wait_until="domcontentloaded", timeout=45000)
+    _navegar_portal(page, BUZON_URL, visible=visible)
     frame = _esperar(lambda: next((f for f in page.frames if _es_visor(f)), None), 30, esperar_browser)
     if frame is None:
         raise BuzonLabError("El menú se autenticó, pero no apareció el visor del buzón.")
+    frame.wait_for_load_state("domcontentloaded", timeout=15000)
+    if not _es_visor(frame):
+        raise BuzonLabError("El visor cambió de origen antes de consultar las bandejas.")
     return frame, identidad_confirmada
 
 
