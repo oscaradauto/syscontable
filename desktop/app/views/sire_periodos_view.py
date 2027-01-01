@@ -77,18 +77,18 @@ class SirePeriodosView(QWidget):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(14)
 
-        title = QLabel("SIRE · RVIE / RCE")
+        title = QLabel("Traer comprobantes desde SIRE" if self.seleccionar_cpe else "SIRE · RVIE / RCE")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        subtitle = QLabel("Consulta y preparación tributaria de ventas y compras por ejercicio y período, sin envío. La certificación de envíos reales y la presentación definitiva quedan pendientes.")
+        subtitle = QLabel("Selecciona compras o ventas, consulta períodos y elige el mes que deseas cargar en CPE." if self.seleccionar_cpe else "Consulta y preparación tributaria de ventas y compras por ejercicio y período, sin envío. La certificación de envíos reales y la presentación definitiva quedan pendientes.")
         subtitle.setWordWrap(True)
         subtitle.setObjectName("subtitle")
         layout.addWidget(subtitle)
 
         controls = QHBoxLayout()
         self.book_combo = QComboBox()
-        self.book_combo.addItem("RVIE · Registro de Ventas", "rvie")
-        self.book_combo.addItem("RCE · Registro de Compras", "rce")
+        self.book_combo.addItem("Ventas · RVIE" if self.seleccionar_cpe else "RVIE · Registro de Ventas", "rvie")
+        self.book_combo.addItem("Compras · RCE" if self.seleccionar_cpe else "RCE · Registro de Compras", "rce")
         self.book_combo.currentIndexChanged.connect(self._book_changed)
         controls.addWidget(QLabel("Libro:"))
         controls.addWidget(self.book_combo, 1)
@@ -159,6 +159,8 @@ class SirePeriodosView(QWidget):
         mh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         detail.addWidget(self.month_table, 1)
         self.propuesta_button = QPushButton("Revisar propuesta del período seleccionado")
+        if self.seleccionar_cpe:
+            self.propuesta_button.setObjectName("primary")
         self.propuesta_button.setEnabled(False)
         self.propuesta_button.clicked.connect(self._open_propuesta)
         self.month_table.itemSelectionChanged.connect(self._update_propuesta_button)
@@ -340,6 +342,8 @@ class SirePeriodosView(QWidget):
         categoria = categoria_estado(cell.text()) if cell else OTRO
         labels = {PRESENTADO: "Consultar registro presentado",
                   NO_PRESENTADO: "Revisar propuesta del período seleccionado"}
+        if self.seleccionar_cpe:
+            labels = {PRESENTADO: "Descargar registro presentado", NO_PRESENTADO: "Descargar propuesta no presentada"}
         self.propuesta_button.setText(labels.get(categoria, "Selecciona un período con estado conocido"))
         self.propuesta_button.setEnabled(not self._busy and categoria in labels and
                                         self.month_table.item(row, 0) is not None)

@@ -15,6 +15,8 @@ PRIMARY = "#185c9e"
 DISABLED_BG = "#20262e"
 DISABLED_TEXT = "#9ba8b6"
 SELECTION = "#244b70"
+REVIEW_BG = "#59411d"
+REVIEW_TEXT = "#ffebc6"
 STATUS_COLORS = {
     "LISTO": "#76e0b3",
     "NUEVO": "#76e0b3",

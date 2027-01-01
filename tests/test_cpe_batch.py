@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from desktop.app.services.cpe_batch import (
     CAMPOS, MAX_DOCUMENTOS, MAX_BYTES, PENDIENTE, cargar_archivo_lote,
-    consultar_lote, guardar_plantilla, guardar_resultados, leer_lote, lote_desde_sire,
+    consultar_lote, consultar_lotes, analizar_carga_sire, dividir_lotes, guardar_plantilla, guardar_resultados, leer_lote, lote_desde_sire,
 )
 from desktop.app.services.sunat_api_client import SunatApiError
 
@@ -46,8 +46,56 @@ class CpeBatchTests(unittest.TestCase):
         self.assertEqual(len(filas), 1)
         self.assertEqual([n for n, _ in omitidos], [2, 3, 4, 5])
         c.documentos = [dict(d, numero=str(i+1)) for i in range(MAX_DOCUMENTOS+1)]
-        with self.assertRaisesRegex(ValueError, "Selecciona hasta"):
-            lote_desde_sire(c, range(len(c.documentos)))
+        filas, omitidos = lote_desde_sire(c, range(len(c.documentos)))
+        self.assertEqual(len(filas), MAX_DOCUMENTOS+1)
+        self.assertFalse(omitidos)
+        self.assertEqual([len(lote) for lote in dividir_lotes(filas)], [100, 1])
+
+    def test_carga_sire_300_total_286_aptos_y_14_omitidos(self):
+        d = dict(tipo="01", serie="F001", tipo_documento="6", contraparte="20987654321",
+                 fecha_emision="2026-12-15", moneda="PEN", total="118.00")
+        docs = [dict(d, numero=str(i+1)) for i in range(300)]
+        for i in range(13):
+            docs[i]["moneda"] = "USD"
+        docs[299]["total"] = "-118.00"
+        c = SimpleNamespace(libro="rce", ruc="20610190554", documentos=docs)
+        aptos, omitidos = analizar_carga_sire(c)
+        self.assertEqual((len(aptos), len(omitidos)), (286, 14))
+        filas, rechazados = lote_desde_sire(c, range(300))
+        self.assertEqual(len(rechazados), 14)
+        self.assertEqual([len(x) for x in dividir_lotes(filas)], [100, 100, 86])
+        api = Mock()
+        api.consultar_validez_cpe.return_value = ACEPTADO
+        informar, grupo = Mock(), Mock()
+        with patch("desktop.app.services.cpe_batch.PAUSA_SEGUNDOS", 0):
+            self.assertEqual(consultar_lotes(api, 7, list(enumerate(filas)), Event(), informar, grupo), "completado")
+        self.assertEqual(api.consultar_validez_cpe.call_count, 286)
+        self.assertEqual([c.args for c in grupo.call_args_list], [(1,3,100),(2,3,100),(3,3,86)])
+        self.assertEqual([c.args[0] for c in informar.call_args_list], list(range(286)))
+
+    def test_error_en_segundo_lote_no_ejecuta_lotes_posteriores(self):
+        filas = [(i, {"numero": i+1}) for i in range(286)]
+        api = Mock()
+        api.consultar_validez_cpe.side_effect = [ACEPTADO]*100 + [SunatApiError("HTTP 429")]
+        informar, grupo = Mock(), Mock()
+        with patch("desktop.app.services.cpe_batch.PAUSA_SEGUNDOS", 0):
+            self.assertEqual(consultar_lotes(api, 7, filas, Event(), informar, grupo), "error")
+        self.assertEqual(api.consultar_validez_cpe.call_count, 101)
+        self.assertEqual([c.args for c in grupo.call_args_list], [(1,3,100),(2,3,100)])
+        self.assertEqual(informar.call_args.args[0], 100)
+
+    def test_pausa_en_frontera_no_inicia_otro_lote(self):
+        filas = [(i, {"numero": i+1}) for i in range(101)]
+        api = Mock()
+        api.consultar_validez_cpe.return_value = ACEPTADO
+        cancelar, grupo = Event(), Mock()
+        def informar(i, _):
+            if i == 99:
+                cancelar.set()
+        with patch("desktop.app.services.cpe_batch.PAUSA_SEGUNDOS", 0):
+            self.assertEqual(consultar_lotes(api, 7, filas, cancelar, informar, grupo), "cancelado")
+        self.assertEqual(api.consultar_validez_cpe.call_count, 100)
+        grupo.assert_called_once_with(1, 2, 100)
 
     def test_importa_csv_y_excel_pegado_normaliza_datos(self):
         filas = leer_lote("\ufeff" + CSV)

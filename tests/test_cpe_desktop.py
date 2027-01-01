@@ -2,11 +2,13 @@ import os
 import threading
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import QThreadPool, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog, QTableWidget
+from desktop.app.ui.theme import REVIEW_BG
 
 from desktop.app.services.sunat_api_client import SunatApiError
 from desktop.app.views.sunat_workspace_view import SunatWorkspaceView
@@ -123,6 +125,77 @@ class CpeDesktopTests(unittest.TestCase):
             self.assertEqual([c.args for c in self.api.consultar_validez_cpe.call_args_list],
                              [(7, filas[0]), (7, filas[1]), (7, filas[1]), (7, filas[2])])
         finally:
+            dialog.detener()
+            QThreadPool.globalInstance().waitForDone(5000)
+            self.app.processEvents()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_selector_sire_300_y_procesamiento_automatico_en_3_lotes(self):
+        from desktop.app.views.sire_cpe_dialog import SireCpeDialog
+        d = dict(tipo="01", serie="F001", tipo_documento="6", contraparte="20987654321",
+                 razon_social="PROVEEDOR PRUEBA", fecha_emision="2026-12-15", moneda="PEN", total="118.00")
+        docs = [dict(d, numero=str(i+1)) for i in range(300)]
+        for i in range(13):
+            docs[i]["moneda"] = "USD"
+        docs[299]["total"] = "-118.00"
+        consulta = SimpleNamespace(libro="rce", ruc="20610190554", documentos=docs,
+                                   periodo="202612", origen="PROPUESTA NO PRESENTADA")
+        dialog = CpeBatchDialog(7, self.api, self.view)
+        selector = SireCpeDialog(consulta, dialog, dialog._recibir_sire)
+        try:
+            self.assertEqual(len(selector.seleccion), 286)
+            self.assertIn("3 lotes automáticos", selector.resumen.text())
+            self.assertEqual(selector.table.rowCount(), 100)
+            self.assertFalse(bool(selector.table.item(0,0).flags() & Qt.ItemFlag.ItemIsUserCheckable))
+            for col in range(selector.table.columnCount()):
+                self.assertEqual(selector.table.item(0, col).background().color().name(), REVIEW_BG)
+                self.assertNotEqual(selector.table.item(13, col).background().color().name(), REVIEW_BG)
+            selector.table.item(13,0).setCheckState(Qt.CheckState.Unchecked)
+            self.assertEqual(len(selector.seleccion), 285)
+            selector.siguiente.click()
+            selector.anterior.click()
+            self.assertEqual(selector.table.item(13,0).checkState(), Qt.CheckState.Unchecked)
+            selector.todos.click()
+            self.assertEqual(len(selector.seleccion), 286)
+            selector.filtro.setCurrentIndex(selector.filtro.findData("omitidos"))
+            self.assertEqual(selector.table.rowCount(), 14)
+            self.assertIn("Moneda distinta", selector.table.item(0,8).text())
+            for row in range(14):
+                for col in range(selector.table.columnCount()):
+                    self.assertEqual(selector.table.item(row, col).background().color().name(), REVIEW_BG)
+            selector.cargar.click()
+            self.assertEqual(len(dialog.filas), 286)
+            self.assertEqual(len(dialog._omitidos), 14)
+            self.assertEqual(dialog.omitidos_button.text(), "Ver 14 omitidos")
+            def revisar(ventana):
+                table = ventana.findChild(QTableWidget)
+                self.assertEqual(table.rowCount(), 14)
+                self.assertIn("Moneda distinta", table.item(0, 5).text())
+                for row in range(14):
+                    for col in range(table.columnCount()):
+                        self.assertEqual(table.item(row, col).background().color().name(), REVIEW_BG)
+                return QDialog.DialogCode.Accepted
+            with patch.object(QDialog, "exec", new=revisar):
+                dialog._ver_omitidos()
+            self.assertIn("3 lotes", dialog.resumen.text())
+            self.api.consultar_validez_cpe.assert_not_called()
+            self.api.consultar_validez_cpe.return_value = {"success": True, "data": {"estadoCp": "1"}}
+            with patch("desktop.app.services.cpe_batch.PAUSA_SEGUNDOS", 0):
+                dialog.start_button.click()
+                self.assertTrue(QThreadPool.globalInstance().waitForDone(5000))
+                self.app.processEvents()
+            self.assertFalse(dialog.busy)
+            self.assertEqual(dialog.progress.value(), 286)
+            self.assertEqual(self.api.consultar_validez_cpe.call_count, 286)
+            self.assertEqual(dialog.table.rowCount(), 100)
+            dialog.siguiente.click()
+            dialog.siguiente.click()
+            self.assertEqual(dialog.table.rowCount(), 86)
+            self.assertEqual(dialog.table.item(85,6).text(), "Completada")
+            self.assertIn("286 consultados", dialog.resumen.text())
+        finally:
+            selector.close()
             dialog.detener()
             QThreadPool.globalInstance().waitForDone(5000)
             self.app.processEvents()

@@ -4,6 +4,9 @@ from pathlib import Path
 from zipfile import is_zipfile
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+from PySide6.QtGui import QColor
+from html import escape
+from desktop.app.ui.theme import REVIEW_BG, REVIEW_TEXT
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QLineEdit, QMessageBox, QDialogButtonBox)
@@ -88,11 +91,10 @@ class _ExportTask(QRunnable):
 
 
 class SireConsultaDialog(QDialog):
-    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True, seleccionar_cpe=None):
+    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True):
         super().__init__(parent)
         self.consulta = consulta
         self.api, self.empresa_id = api, empresa_id
-        self.seleccionar_cpe = seleccionar_cpe
         self._catalogo = []
         self._cuentas_cargadas = False
         self._identidades = identidades_elegibles(consulta.libro, consulta.documentos or [])
@@ -186,20 +188,6 @@ class SireConsultaDialog(QDialog):
             and consulta.origen in ("PROPUESTA NO PRESENTADA", "REGISTRO PRESENTADO"))
         self.contabilizar_button.setVisible(self._puede_contabilizar)
         controls.addWidget(self.contabilizar_button)
-        self.cpe_button = QPushButton("Cargar selección en CPE")
-        self.cpe_button.setObjectName("primary")
-        self.cpe_button.clicked.connect(self._transferir_cpe)
-        self.cpe_button.setVisible(bool(seleccionar_cpe))
-        controls.addWidget(self.cpe_button)
-        self.cpe_todos = QPushButton("Cargar todos en CPE")
-        self.cpe_todos.clicked.connect(lambda: self._transferir_cpe(todos=True))
-        self.cpe_todos.setVisible(bool(seleccionar_cpe))
-        controls.addWidget(self.cpe_todos)
-        if seleccionar_cpe:
-            for button in (self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos,
-                           self.import_button, self.contabilizar_button, self.txt_button, self.zip_button, self.excel_button):
-                button.hide()
-            self.message.setText("Selecciona una o varias filas, o carga todos los comprobantes aptos (máximo 100 por lote).")
         controls.addStretch()
         self.close_button = QPushButton("Cerrar")
         self.close_button.clicked.connect(self.reject)
@@ -208,15 +196,8 @@ class SireConsultaDialog(QDialog):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self._render()
-        if not seleccionar_cpe and self.api is not None and self.empresa_id is not None and consulta.documentos:
+        if self.api is not None and self.empresa_id is not None and consulta.documentos:
             self._cargar_cuentas()
-
-    def _transferir_cpe(self, checked=False, *, todos=False):
-        if self._task or not self.seleccionar_cpe or self.selector.currentData() != -1:
-            return
-        indices = range(len(self.consulta.documentos)) if todos else self._filas_seleccionadas()
-        if self.seleccionar_cpe(self.consulta, indices, self):
-            self.accept()
 
     def _contabilizar(self):
         if self._task or not self._puede_contabilizar or not self._cuentas_cargadas:
@@ -291,10 +272,6 @@ class SireConsultaDialog(QDialog):
         if not hasattr(self, "asignar_button"):
             return
         normalizado = self.selector.currentData() == -1
-        if self.seleccionar_cpe:
-            self.cpe_button.setEnabled(bool(normalizado and self._filas_seleccionadas()))
-            self.cpe_todos.setEnabled(bool(normalizado and self.consulta.documentos))
-            return
         self.asignar_todos.setVisible(bool(self.api is not None and self.empresa_id is not None
                                            and self.consulta.documentos and normalizado))
         elegibles = [i for i, k in enumerate(self._identidades) if k is not None]
@@ -363,15 +340,14 @@ class SireConsultaDialog(QDialog):
         texto = [c.aviso] if c.aviso else []
         if c.documentos is not None:
             observados = sum(bool(d["observaciones"]) for d in c.documentos)
-            texto.append(f"{len(c.documentos)} comprobantes · {observados} con observaciones de revisión.")
+            texto.append(f"{len(c.documentos)} comprobantes · {observados} con observaciones de revisión."
+                         + (" Filas resaltadas en ámbar." if observados else ""))
             for moneda, g in resumen_totales(c):
                 def importe(i):
                     return f"{g[i]:,.2f}" if g[i+3] < g[0] else "no informado"
                 texto.append(f"{moneda}: {g[0]} · Base {importe(1)} · IGV {importe(2)} · Total {importe(3)}"
                              + (f" · Sin base/IGV/total: {g[4]}/{g[5]}/{g[6]}" if any(g[4:]) else ""))
-            if self.seleccionar_cpe:
-                pass
-            elif self.api is not None:
+            if self.api is not None:
                 if self._cuentas_cargadas:
                     clasificados = sum(bool(d["cuenta_contable"]) for d in c.documentos)
                     ambiguos = sum(k is None for k in self._identidades)
@@ -418,6 +394,10 @@ class SireConsultaDialog(QDialog):
             valores = ((" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS) if normalizado else fila
             for i, valor in enumerate(valores):
                 item = QTableWidgetItem("" if valor is None else str(valor))
+                if normalizado and fila.get("observaciones"):
+                    item.setBackground(QColor(REVIEW_BG))
+                    item.setForeground(QColor(REVIEW_TEXT))
+                    item.setToolTip("<qt>" + escape(" | ".join(fila["observaciones"])) + "</qt>")
                 self.table.setItem(j, i, item)
         if normalizado:
             for j, width in enumerate((205, 120, 70, 80, 100, 100, 80, 145, 260, 90, 125, 110, 145, 145, 360)):
@@ -444,7 +424,7 @@ class SireConsultaDialog(QDialog):
         headers, filas, normalizado = self._vista()
         index = self._page * POR_PAGINA + item.row()
         fila = filas[index]
-        if normalizado and item.column() == CAMPOS.index("cuenta_contable") and not self.seleccionar_cpe and self._cuentas_cargadas:
+        if normalizado and item.column() == CAMPOS.index("cuenta_contable") and self._cuentas_cargadas:
             self._asignar([index])
             return
         valores = [(" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS] if normalizado else fila
@@ -514,7 +494,7 @@ class SireConsultaDialog(QDialog):
         self._task = _ExportTask(path, self.consulta)
         self._task.signals.terminado.connect(self._excel_terminado)
         self.message.setText("Generando Excel de todos los comprobantes, no solo de la página visible...")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button, self.cpe_button, self.cpe_todos):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button):
             button.setEnabled(False)
         QThreadPool.globalInstance().start(self._task)
 
@@ -522,7 +502,7 @@ class SireConsultaDialog(QDialog):
     def _excel_terminado(self, error):
         self._task = None
         self.message.setText(f"No se pudo exportar: {error}" if error else "Excel guardado. No se modificaron MySQL ni SUNAT.")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button, self.cpe_button, self.cpe_todos):
+        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button):
             button.setEnabled(True)
         self._habilitar_asignacion()
 

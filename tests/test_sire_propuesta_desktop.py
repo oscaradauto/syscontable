@@ -229,10 +229,10 @@ class DesktopTests(unittest.TestCase):
         self.api.consultar_registro_rce.return_value = {
             "ticket": TICKET, "listo": True, "empresa_id": 7, "periodo": PERIODO,
             "libro": "rce", "ruc": RUC, "archivo_b64": b64encode(zip_txt(txt("rce"))).decode()}
-        with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
+        with patch("desktop.app.views.sire_propuesta_view.SireCpeDialog") as dialog:
             self.view.check_button.click()
             self.esperar()
-            self.assertIs(dialog.call_args.kwargs["seleccionar_cpe"], self.view.seleccionar_cpe)
+            self.assertIs(dialog.call_args.args[2], self.view.seleccionar_cpe)
 
     def test_propuesta_descarga_original_y_exporta_solo_sunat(self):
         original = zip_txt(txt()+txt(numero="2"))
@@ -277,6 +277,25 @@ class DesktopTests(unittest.TestCase):
             dialog.return_value.exec.assert_called_once()
         self.api.consultar_propuesta_sire.assert_not_called()
         self.api.ejecutar_operacion_sire.assert_not_called()
+
+    def test_vista_sire_resalta_filas_con_observaciones(self):
+        from desktop.app.services.sire_descarga import preparar_consulta
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog
+        from desktop.app.ui.theme import REVIEW_BG
+        consulta = preparar_consulta("rvie", PERIODO, RUC, "PROPUESTA NO PRESENTADA", TICKET,
+                                    zip_txt(txt()+txt(numero="2")))
+        consulta.documentos[0]["observaciones"] = ["Revisar importe"]
+        consulta.documentos[1]["observaciones"] = []
+        dialog = SireConsultaDialog(consulta, self.view)
+        try:
+            self.assertIn("ámbar", dialog.summary.text())
+            for col in range(dialog.table.columnCount()):
+                self.assertEqual(dialog.table.item(0, col).background().color().name(), REVIEW_BG)
+                self.assertNotEqual(dialog.table.item(1, col).background().color().name(), REVIEW_BG)
+                self.assertIn("Revisar importe", dialog.table.item(0, col).toolTip())
+        finally:
+            dialog.close()
+            dialog.deleteLater()
 
     def test_vista_descarga_excel_y_txt_desde_controles(self):
         from pathlib import Path

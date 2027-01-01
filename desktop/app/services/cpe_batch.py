@@ -14,7 +14,7 @@ from desktop.app.services.sunat_api_client import SunatApiError
 CAMPOS = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "importe_total")
 KEYS = ("numRuc", "codComp", "numeroSerie", "numero", "fechaEmision", "monto")
 COLUMNAS_RESULTADO = ("consulta", "comprobante", "estado_ruc", "domicilio", "observaciones")
-MAX_DOCUMENTOS = 100  # Límite conservador de Syscontable, no cuota oficial SUNAT.
+MAX_DOCUMENTOS = 100  # Tamaño del lote interno y límite de CSV; no cuota oficial SUNAT.
 MAX_BYTES = 256 * 1024
 PAUSA_SEGUNDOS = 1.0
 PENDIENTE = ("Pendiente", "", "", "", "")
@@ -85,18 +85,18 @@ def leer_lote(texto):
         raise ValueError("CSV inválido. Revisa los separadores y las comillas.") from None
 
 
-def lote_desde_sire(consulta, indices):
-    """Convertir únicamente filas individuales con emisor e importe verificables."""
+def analizar_carga_sire(consulta):
+    """Clasifica todas las filas conservando sus índices de origen y motivos."""
     from backend.app.core.cuentas_contables import identidades_elegibles
-    if consulta.libro not in ("rvie", "rce") or not consulta.documentos:
-        raise ValueError("No hay comprobantes interpretados de SIRE.")
-    indices = sorted(set(indices))
-    if not indices or any(i < 0 or i >= len(consulta.documentos) for i in indices):
-        raise ValueError("Selecciona comprobantes de la consulta.")
-    claves = identidades_elegibles(consulta.libro, consulta.documentos)
-    filas, omitidos, vistos = [], [], set()
-    for i in indices:
-        d = consulta.documentos[i]
+    from backend.app.core.sire_texto import MAX_FILAS
+    if consulta.libro not in ("rvie", "rce"):
+        raise ValueError("Libro SIRE no reconocido.")
+    documentos = consulta.documentos or []
+    if len(documentos) > MAX_FILAS:
+        raise ValueError(f"La descarga excede el máximo local de {MAX_FILAS} comprobantes.")
+    claves = identidades_elegibles(consulta.libro, documentos)
+    aptos, omitidos, vistos = {}, {}, set()
+    for i, d in enumerate(documentos):
         try:
             if claves[i] is None:
                 raise ValueError("Identidad ambigua o rango de comprobantes.")
@@ -112,12 +112,27 @@ def lote_desde_sire(consulta, indices):
             if key in vistos:
                 raise ValueError("Comprobante duplicado.")
             vistos.add(key)
-            filas.append(datos)
+            aptos[i] = datos
         except ValueError as exc:
-            omitidos.append((i + 1, str(exc)))
-    if len(filas) > MAX_DOCUMENTOS:
-        raise ValueError(f"Hay {len(filas)} comprobantes válidos. Selecciona hasta {MAX_DOCUMENTOS} por lote.")
-    return filas, omitidos
+            omitidos[i] = str(exc)
+    return aptos, omitidos
+
+
+def lote_desde_sire(consulta, indices):
+    """Permite seleccionar todo el período sin limitarlo al tamaño de un lote."""
+    if not consulta.documentos:
+        raise ValueError("No hay comprobantes interpretados de SIRE.")
+    indices = sorted(set(indices))
+    if not indices or any(i < 0 or i >= len(consulta.documentos) for i in indices):
+        raise ValueError("Selecciona comprobantes de la consulta.")
+    aptos, omitidos = analizar_carga_sire(consulta)
+    return ([aptos[i] for i in indices if i in aptos],
+            [(i+1, omitidos[i]) for i in indices if i in omitidos])
+
+
+def dividir_lotes(trabajos):
+    """Particiones ordenadas de hasta 100, sin perder filas ni duplicarlas."""
+    return [trabajos[i:i+MAX_DOCUMENTOS] for i in range(0, len(trabajos), MAX_DOCUMENTOS)]
 
 
 def cargar_archivo_lote(path):
@@ -182,4 +197,17 @@ def consultar_lote(api, empresa_id, trabajos, cancelar, informar):
             informar(fila, ("Error de consulta", "", "", "", "No se pudo completar la consulta."))
             return "error"
         informar(fila, resultado)
+    return "completado"
+
+
+def consultar_lotes(api, empresa_id, trabajos, cancelar, informar, informar_lote):
+    """Continúa automáticamente, una sola consulta a la vez, sin saltarse la pausa."""
+    lotes = dividir_lotes(trabajos)
+    for numero, lote in enumerate(lotes, 1):
+        if cancelar.is_set() or (numero > 1 and cancelar.wait(PAUSA_SEGUNDOS)):
+            return "cancelado"
+        informar_lote(numero, len(lotes), len(lote))
+        estado = consultar_lote(api, empresa_id, lote, cancelar, informar)
+        if estado != "completado":
+            return estado
     return "completado"

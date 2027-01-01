@@ -2,21 +2,24 @@
 from html import escape
 from threading import Event
 
+from PySide6.QtGui import QColor
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QProgressBar, QMessageBox,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QAbstractItemView,
 )
 
+from desktop.app.ui.theme import REVIEW_BG, REVIEW_TEXT
 from desktop.app.services.cpe_batch import (
-    KEYS, MAX_DOCUMENTOS, PENDIENTE, cargar_archivo_lote, consultar_lote,
-    guardar_plantilla, guardar_resultados, leer_lote, lote_desde_sire,
+    KEYS, MAX_DOCUMENTOS, PENDIENTE, cargar_archivo_lote, consultar_lotes, analizar_carga_sire,
+    guardar_plantilla, guardar_resultados, leer_lote,
 )
 
 
 class _LoteSignals(QObject):
     fila = Signal(int, object)
     terminado = Signal(str)
+    lote = Signal(int, int, int)
 
 
 class _LoteTask(QRunnable):
@@ -26,8 +29,8 @@ class _LoteTask(QRunnable):
         self.signals = _LoteSignals()
 
     def run(self):
-        estado = consultar_lote(self.api, self.empresa_id, self.trabajos,
-                               self.cancelar, self.signals.fila.emit)
+        estado = consultar_lotes(self.api, self.empresa_id, self.trabajos,
+                                 self.cancelar, self.signals.fila.emit, self.signals.lote.emit)
         self.signals.terminado.emit(estado)
 
 
@@ -38,13 +41,21 @@ class CpeBatchDialog(QDialog):
         self.filas, self.resultados = [], []
         self._task = None
         self._cancelar = None
+        self._page = 0
+        self._origen = ""
+        self._omitidos = []
+        self._encontrados = 0
+        self._no_seleccionados = 0
+        self._iniciado = False
         self.setWindowTitle("Consulta masiva de CPE")
-        self.resize(1160, 640)
+        self.resize(1250, 720)
         layout = QVBoxLayout(self)
+        titulo = QLabel("Consulta masiva de comprobantes")
+        titulo.setObjectName("pageTitle")
+        layout.addWidget(titulo)
         nota = QLabel(
-            f"Carga un CSV UTF-8 o pega desde Excel la tabla con los encabezados de la plantilla. "
-            f"Hasta {MAX_DOCUMENTOS} comprobantes por lote. Las consultas se realizan una por una; "
-            "no se modifican comprobantes."
+            f"Trae todos los comprobantes aptos desde SIRE. También puedes cargar un CSV o pegar "
+            f"desde Excel (hasta {MAX_DOCUMENTOS} filas por archivo). Las consultas son de solo lectura."
         )
         nota.setTextFormat(Qt.TextFormat.PlainText)
         nota.setWordWrap(True)
@@ -54,13 +65,27 @@ class CpeBatchDialog(QDialog):
         self.load_button = QPushButton("Cargar CSV")
         self.paste_button = QPushButton("Pegar tabla de Excel")
         self.sire_button = QPushButton('Traer desde SIRE')
+        self.sire_button.setObjectName('primary')
         for button, slot in ((self.sire_button, self._traer_sire), (self.template_button, self._plantilla),
                              (self.load_button, self._cargar),
                              (self.paste_button, self._pegar)):
             button.clicked.connect(slot)
             archivos.addWidget(button)
         archivos.addStretch()
+        self.omitidos_button = QPushButton("Ver omitidos")
+        self.omitidos_button.clicked.connect(self._ver_omitidos)
+        archivos.addWidget(self.omitidos_button)
         layout.addLayout(archivos)
+        self.origen_label = QLabel()
+        self.origen_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.origen_label.setWordWrap(True)
+        self.origen_label.setObjectName("muted")
+        self.origen_label.hide()
+        layout.addWidget(self.origen_label)
+        self.resumen = QLabel()
+        self.resumen.setObjectName("summary")
+        self.resumen.setWordWrap(True)
+        layout.addWidget(self.resumen)
         self.table = QTableWidget(0, 11)
         self.table.setHorizontalHeaderLabels([
             "RUC emisor", "Tipo", "Serie", "Número", "Emisión", "Total", "Consulta",
@@ -72,8 +97,19 @@ class CpeBatchDialog(QDialog):
         for index, width in enumerate((115, 55, 65, 85, 105, 100, 150, 125, 115, 115)):
             self.table.setColumnWidth(index, width)
         layout.addWidget(self.table, 1)
+        nav = QHBoxLayout()
+        nav.addStretch()
+        self.anterior = QPushButton("Anterior")
+        self.anterior.clicked.connect(lambda: self._navegar(-1))
+        self.pagina = QLabel()
+        self.siguiente = QPushButton("Siguiente")
+        self.siguiente.clicked.connect(lambda: self._navegar(1))
+        for w in (self.anterior, self.pagina, self.siguiente):
+            nav.addWidget(w)
+        layout.addLayout(nav)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1)
+        self.progress.setFormat('%v de %m comprobantes · %p%')
         self.progress.setValue(0)
         layout.addWidget(self.progress)
         self.status = QLabel("Carga una lista y revísala antes de consultar.")
@@ -84,7 +120,7 @@ class CpeBatchDialog(QDialog):
         self.start_button = QPushButton("Consultar pendientes")
         self.start_button.setObjectName("primary")
         self.start_button.clicked.connect(self.consultar)
-        self.stop_button = QPushButton("Detener")
+        self.stop_button = QPushButton("Pausar")
         self.stop_button.clicked.connect(self.detener)
         self.export_button = QPushButton("Exportar resultados CSV")
         self.export_button.clicked.connect(self._exportar)
@@ -96,6 +132,8 @@ class CpeBatchDialog(QDialog):
         acciones.addWidget(self.close_button)
         layout.addLayout(acciones)
         self._controles()
+        self._actualizar_resumen()
+        self._render_page()
 
     @property
     def busy(self):
@@ -108,7 +146,11 @@ class CpeBatchDialog(QDialog):
     def _controles(self):
         for button in (self.load_button, self.paste_button, self.template_button, self.sire_button, self.close_button):
             button.setEnabled(not self.busy)
-        self.start_button.setEnabled(not self.busy and bool(self._pendientes()))
+        pendientes = len(self._pendientes())
+        self.start_button.setEnabled(not self.busy and pendientes > 0)
+        self.start_button.setText(("Reanudar" if self._iniciado else "Consultar") + f" {pendientes} pendientes" if pendientes else "Consultar pendientes")
+        self.omitidos_button.setVisible(bool(self._omitidos))
+        self.omitidos_button.setText(f"Ver {len(self._omitidos)} omitidos")
         self.stop_button.setEnabled(self.busy)
         self.export_button.setEnabled(not self.busy and any(r != PENDIENTE for r in self.resultados))
 
@@ -117,14 +159,18 @@ class CpeBatchDialog(QDialog):
         if not path:
             return
         try:
-            self._mostrar_lote(cargar_archivo_lote(path))
+            filas = cargar_archivo_lote(path)
+            if self._confirmar_reemplazo(self):
+                self._mostrar_lote(filas)
         except (ValueError, OSError) as error:
             detalle = str(error) if isinstance(error, ValueError) else "No se pudo leer el archivo."
             self.status.setText(f"No se cargó el nuevo lote: {detalle} Se conserva la lista anterior.")
 
     def _pegar(self):
         try:
-            self._mostrar_lote(leer_lote(QApplication.clipboard().text()))
+            filas = leer_lote(QApplication.clipboard().text())
+            if self._confirmar_reemplazo(self):
+                self._mostrar_lote(filas)
         except ValueError as error:
             self.status.setText(f"No se cargó el nuevo lote: {error} Se conserva la lista anterior.")
 
@@ -156,74 +202,171 @@ class CpeBatchDialog(QDialog):
         layout.addWidget(cerrar)
         dialog.exec()
 
+    def _confirmar_reemplazo(self, parent):
+        return not self.filas or QMessageBox.question(parent, "Reemplazar lista actual",
+            "La nueva carga reemplazará los comprobantes y resultados actuales. "
+            "Exporta los resultados antes si deseas conservarlos. ¿Continuar?"
+            ) == QMessageBox.StandardButton.Yes
+
     def _recibir_sire(self, consulta, indices, parent):
         if self.busy:
             return False
         try:
-            filas, omitidos = lote_desde_sire(consulta, indices)
+            aptos, omitidos = analizar_carga_sire(consulta)
+            filas = [aptos[i] for i in sorted(set(indices)) if i in aptos]
         except ValueError as exc:
             QMessageBox.warning(parent, "Carga desde SIRE", str(exc))
             return False
         if not filas:
-            QMessageBox.warning(parent, "Carga desde SIRE", "No hay comprobantes aptos. " +
-                                ("\n" + omitidos[0][1] if omitidos else ""))
+            QMessageBox.warning(parent, "Carga desde SIRE", "No hay comprobantes aptos seleccionados.")
             return False
-        resumen = (f"{len(filas)} comprobante(s) de {consulta.libro.upper()} · {consulta.periodo}. "
-                   f"{len(omitidos)} omitido(s).")
-        motivos = "\n".join(f"Fila {n}: {motivo}" for n, motivo in omitidos[:5])
-        if len(omitidos) > 5:
-            motivos += "\nHay más filas omitidas."
-        if QMessageBox.question(parent, "Confirmar carga CPE",
-                resumen + ("\n" + motivos if motivos else "") +
-                "\nVerifica que el importe sea el total original de cada CPE. "
-                "Se reemplazará el lote actual; no se consultará SUNAT todavía. ¿Continuar?"
-                ) != QMessageBox.StandardButton.Yes:
+        if not self._confirmar_reemplazo(parent):
             return False
-        self._mostrar_lote(filas)
-        self.status.setText(resumen + " Revisa los datos y pulsa Consultar pendientes.")
+        detalle_omitidos = []
+        for i, motivo in omitidos.items():
+            d = consulta.documentos[i]
+            emisor = consulta.ruc if consulta.libro == "rvie" else d.get("contraparte")
+            detalle_omitidos.append(
+                (str(i+1), str(emisor or ""),
+                 f'{d.get("tipo") or ""} · {d.get("serie") or ""}-{d.get("numero") or ""}',
+                 str(d.get("moneda") or "Sin moneda"),
+                 str(d.get("total") if d.get("total") is not None else "no informado"), motivo))
+        libro = "Compras · RCE" if consulta.libro == "rce" else "Ventas · RVIE"
+        self._mostrar_lote(filas, origen=f"SIRE · {libro} · {consulta.periodo[:4]}/{consulta.periodo[4:]} · {consulta.origen}",
+                           omitidos=detalle_omitidos, encontrados=len(consulta.documentos),
+                           no_seleccionados=len(aptos)-len(filas))
+        self.status.setText("Carga lista. Verifica los importes originales y pulsa Consultar. "
+                            "Los lotes se procesarán automáticamente; puedes pausar cuando quieras.")
         return True
 
-    def _mostrar_lote(self, filas):
+    def _ver_omitidos(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Comprobantes omitidos de SIRE")
+        dialog.resize(960, 540)
+        layout = QVBoxLayout(dialog)
+        note = QLabel(f"{len(self._omitidos)} comprobantes requieren revisión y no se enviarán a la consulta CPE.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        table = QTableWidget(len(self._omitidos), 6)
+        table.setHorizontalHeaderLabels(["Fila", "RUC emisor", "Comprobante", "Moneda", "Total", "Motivo de revisión"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.verticalHeader().hide()
+        table.horizontalHeader().setStretchLastSection(True)
+        for col, width in enumerate((55, 120, 145, 85, 100)):
+            table.setColumnWidth(col, width)
+        for row, valores in enumerate(self._omitidos):
+            for col, valor in enumerate(valores):
+                item = QTableWidgetItem(valor)
+                item.setBackground(QColor(REVIEW_BG))
+                item.setForeground(QColor(REVIEW_TEXT))
+                item.setToolTip("<qt>" + escape(valor) + "</qt>")
+                table.setItem(row, col, item)
+        layout.addWidget(table, 1)
+        cerrar = QPushButton("Cerrar")
+        cerrar.clicked.connect(dialog.accept)
+        layout.addWidget(cerrar)
+        dialog.exec()
+
+    def _mostrar_lote(self, filas, *, origen="", omitidos=None, encontrados=None, no_seleccionados=0):
         if self.busy:
             return
-        self.filas = filas
+        self.filas = list(filas)
         self.resultados = [PENDIENTE] * len(filas)
-        self.table.setRowCount(len(filas))
-        for fila, datos in enumerate(filas):
-            for columna, key in enumerate(KEYS):
-                self.table.setItem(fila, columna, QTableWidgetItem(str(datos[key])))
-            self._mostrar_resultado(fila, PENDIENTE)
-        self.progress.setRange(0, len(filas))
+        self._page = 0
+        self._iniciado = False
+        self._origen = origen
+        self._omitidos = list(omitidos or [])
+        self._encontrados = len(filas) if encontrados is None else encontrados
+        self._no_seleccionados = no_seleccionados
+        self.origen_label.setText(origen)
+        self.origen_label.setVisible(bool(origen))
+        self.progress.setRange(0, max(1, len(filas)))
         self.progress.setValue(0)
-        self.status.setText(f"{len(filas)} comprobantes listos. Revisa los datos y pulsa Consultar pendientes.")
+        self._render_page()
+        self._actualizar_resumen()
+        self.status.setText(f"{len(filas)} comprobantes listos. Revisa los datos y pulsa Consultar.")
         self._controles()
+
+    def _navegar(self, delta):
+        self._page += delta
+        self._render_page()
+
+    def _render_page(self):
+        inicio = self._page * MAX_DOCUMENTOS
+        visibles = self.filas[inicio:inicio+MAX_DOCUMENTOS]
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(visibles))
+            for row, datos in enumerate(visibles):
+                for columna, key in enumerate(KEYS):
+                    self.table.setItem(row, columna, QTableWidgetItem(str(datos[key])))
+                self._pintar_resultado(row, self.resultados[inicio+row])
+        finally:
+            self.table.setUpdatesEnabled(True)
+        paginas = max(1, (len(self.filas)+MAX_DOCUMENTOS-1)//MAX_DOCUMENTOS)
+        self.pagina.setText(f"Página {self._page+1} de {paginas} · {inicio+1 if visibles else 0}–{inicio+len(visibles)} de {len(self.filas)}")
+        self.anterior.setEnabled(self._page > 0)
+        self.siguiente.setEnabled(self._page+1 < paginas)
+
+    def _actualizar_resumen(self):
+        completadas = sum(r[0] == "Completada" for r in self.resultados)
+        no_completadas = sum(r[0] == "No completada" for r in self.resultados)
+        errores = sum(r[0] == "Error de consulta" for r in self.resultados)
+        pendientes = len(self.filas)-completadas-no_completadas
+        info = (f"{self._encontrados} encontrados  ·  {len(self.filas)} cargados  ·  "
+                f"{len(self._omitidos)} omitidos  ·  {self._no_seleccionados} no seleccionados")
+        if not self._origen:
+            info = f"{len(self.filas)} cargados"
+        lotes = (len(self.filas)+MAX_DOCUMENTOS-1)//MAX_DOCUMENTOS
+        self.resumen.setText(info + f"  ·  {lotes} lotes\n"
+            f"{completadas} consultados  ·  {no_completadas} no completados  ·  {pendientes} pendientes"
+            + (f" ({errores} con error, reintentables)" if errores else ""))
+        self.progress.setValue(completadas+no_completadas)
+
+    @Slot(int, int, int)
+    def _lote_activo(self, numero, total, cantidad):
+        if self.busy and not self._cancelar.is_set():
+            self.status.setText(f"Procesando lote {numero} de {total} · {cantidad} comprobantes. "
+                                "Puedes pausar; se conservarán los resultados.")
 
     def consultar(self):
         pendientes = self._pendientes()
         if self.busy or not pendientes:
             return
         self._cancelar = Event()
+        self._iniciado = True
         self._task = _LoteTask(self.api, self.empresa_id, pendientes, self._cancelar)
         self._task.signals.fila.connect(self._mostrar_resultado)
+        self._task.signals.lote.connect(self._lote_activo)
         self._task.signals.terminado.connect(self._terminar)
         self.status.setText("Consultando SUNAT. Puedes detener el lote entre comprobantes.")
         self._controles()
         QThreadPool.globalInstance().start(self._task)
 
-    @Slot(int, object)
-    def _mostrar_resultado(self, fila, valores):
-        self.resultados[fila] = valores
+    def _pintar_resultado(self, row, valores):
         for columna, valor in enumerate(valores, 6):
             item = QTableWidgetItem(valor)
             item.setToolTip("<qt>" + escape(valor) + "</qt>")
-            self.table.setItem(fila, columna, item)
-        self.progress.setValue(len(self.filas) - len(self._pendientes()))
+            if columna == 6:
+                colores = {"Completada": "#76e0b3", "No completada": "#ffd18b", "Error de consulta": "#ffab9e"}
+                if valor in colores:
+                    item.setForeground(QColor(colores[valor]))
+            self.table.setItem(row, columna, item)
+
+    @Slot(int, object)
+    def _mostrar_resultado(self, fila, valores):
+        self.resultados[fila] = valores
+        row = fila - self._page * MAX_DOCUMENTOS
+        if 0 <= row < self.table.rowCount():
+            self._pintar_resultado(row, valores)
+        self._actualizar_resumen()
 
     def detener(self):
         if self.busy:
             self._cancelar.set()
             self.stop_button.setEnabled(False)
-            self.status.setText("Deteniendo: se conservará el resultado de la solicitud en curso.")
+            self.status.setText("Pausando: se conservará el resultado de la solicitud en curso.")
 
     @Slot(str)
     def _terminar(self, estado):
@@ -232,9 +375,10 @@ class CpeBatchDialog(QDialog):
         completadas = sum(r[0] == "Completada" for r in self.resultados)
         no_completadas = sum(r[0] == "No completada" for r in self.resultados)
         pendientes = len(self._pendientes())
-        prefijo = {"completado": "Lote finalizado.", "cancelado": "Lote detenido.",
-                   "error": "Lote pausado por un error de consulta; no se reintentó automáticamente."}[estado]
+        prefijo = {"completado": "Consulta finalizada.", "cancelado": "Consulta pausada; puedes reanudar.",
+                   "error": "Consulta pausada por un error de conexión; puedes reanudar los pendientes."}[estado]
         self.status.setText(f"{prefijo} Con respuesta: {completadas}; no completadas: {no_completadas}; pendientes de consulta o reintento: {pendientes}.")
+        self._actualizar_resumen()
         self._controles()
 
     def _plantilla(self):
