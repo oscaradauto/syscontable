@@ -283,16 +283,36 @@ class DesktopTests(unittest.TestCase):
         self.api.consultar_propuesta_sire.assert_not_called()
         self.api.ejecutar_operacion_sire.assert_not_called()
 
-    def test_seleccion_300_filas_y_concepto_xml_masivo(self):
+    def test_concepto_pendiente_sin_selector_manual_en_compras_y_ventas(self):
+        from desktop.app.services.sire_descarga import preparar_consulta
+        from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, COL_CONCEPTO
+        for libro in ("rce", "rvie"):
+            with self.subTest(libro=libro):
+                consulta = preparar_consulta(libro, PERIODO, RUC, "PROPUESTA NO PRESENTADA",
+                                             TICKET, zip_txt(txt(libro)))
+                dialog = SireConsultaDialog(consulta, self.view)
+                try:
+                    self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "XML pendiente")
+                    self.assertIn("No se encontraron XML", dialog.xml_info.text())
+                    self.assertIn("1 por completar", dialog.xml_info.text())
+                    self.assertFalse(any("Cargar XML" in b.text() for b in dialog.findChildren(QPushButton)))
+                    self.assertFalse(consulta.documentos[0]["concepto"])
+                finally:
+                    dialog.close()
+                    dialog.deleteLater()
+
+    def test_seleccion_300_filas_y_concepto_automatico_del_paquete(self):
         from desktop.app.services.sire_descarga import preparar_consulta, guardar_excel, CAMPOS
         from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, COL_CONCEPTO
-        from PySide6.QtWidgets import QFileDialog
-        from tests.test_sire_conceptos import xml_cpe
+        from tests.test_sire_conceptos import xml_cpe, paquete
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from openpyxl import load_workbook
         data = b"".join(txt("rce", numero=str(i + 1)) for i in range(300))
-        consulta = preparar_consulta("rce", PERIODO, RUC, "PROPUESTA NO PRESENTADA", TICKET, zip_txt(data))
+        contenido = paquete(("propuesta.txt", data),
+                            ("uno.xml", xml_cpe(numero="1", descripciones=("=1+1",))),
+                            ("ultimo.xml", xml_cpe(numero="300", descripciones=("Compra de insumos",))))
+        consulta = preparar_consulta("rce", PERIODO, RUC, "PROPUESTA NO PRESENTADA", TICKET, contenido)
         base = {"ruc": RUC, "periodo": PERIODO, "libro": "rce",
                 "cuentas": [{"codigo": "6011", "nombre": "Mercaderías", "activa": True, "imputable": True}],
                 "clasificaciones": []}
@@ -302,11 +322,13 @@ class DesktopTests(unittest.TestCase):
         try:
             self.assertEqual(dialog.table.horizontalHeader().visualIndex(COL_CONCEPTO), 7)
             self.assertEqual(dialog.table.rowCount(), 150)
-            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "XML pendiente")
-            self.assertIn("300 por completar", dialog.xml_info.text())
-            self.assertIn("No se encontraron XML", dialog.xml_info.text())
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "=1+1")
+            self.assertEqual(dialog.table.item(1, COL_CONCEPTO).text(), "XML pendiente")
+            self.assertIn("298 por completar", dialog.xml_info.text())
+            self.assertIn("2 de 300", dialog.xml_info.text())
             self.assertFalse(dialog.asignar_button.isEnabled())
-            self.assertTrue(dialog.xml_button.isEnabled())
+            self.assertFalse(hasattr(dialog, "xml_button"))
+            self.assertFalse(any("Cargar XML" in b.text() for b in dialog.findChildren(QPushButton)))
             dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
             self.assertEqual(dialog.seleccionar_todos.checkState(), Qt.CheckState.PartiallyChecked)
             dialog.next.click()
@@ -316,17 +338,6 @@ class DesktopTests(unittest.TestCase):
             with patch.object(dialog, "_asignar") as asignar:
                 dialog.asignar_button.click()
                 asignar.assert_called_once_with([0, 299])
-            with TemporaryDirectory() as folder:
-                p1 = Path(folder) / "uno.xml"
-                p1.write_bytes(xml_cpe(numero="1", descripciones=("=1+1",)))
-                p2 = Path(folder) / "ultimo.xml"
-                p2.write_bytes(xml_cpe(numero="300", descripciones=("Compra de insumos",)))
-                with patch.object(QFileDialog, "getOpenFileNames", return_value=([str(p1), str(p2)], "")):
-                    dialog.xml_button.click()
-                    self.assertFalse(dialog.close_button.isEnabled())
-                    self.assertTrue(QThreadPool.globalInstance().waitForDone(5000))
-                    self.app.processEvents()
-                self.assertIsNone(dialog._task)
             self.assertEqual(consulta.documentos[0]["concepto"], "=1+1")
             self.assertEqual(consulta.documentos[299]["concepto"], "Compra de insumos")
             self.assertEqual(consulta.documentos[1]["concepto"], "")

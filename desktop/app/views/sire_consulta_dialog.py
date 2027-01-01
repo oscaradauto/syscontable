@@ -16,7 +16,7 @@ from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_exc
 
 from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
 from desktop.app.services.sunat_api_client import SunatApiError
-from desktop.app.services.sire_conceptos import analizar_xml_archivos, aplicar_conceptos, estado_concepto
+from desktop.app.services.sire_conceptos import estado_concepto
 from desktop.app.views.plan_contable_view import abrir_plan_contable
 from desktop.app.views.sire_import_dialog import SireImportDialog
 
@@ -104,27 +104,6 @@ class _ExportTask(QRunnable):
             self.signals.terminado.emit("")
 
 
-class _XmlSignals(QObject):
-    terminado = Signal(object, str)
-
-
-class _XmlTask(QRunnable):
-    def __init__(self, rutas, consulta):
-        super().__init__()
-        self.rutas, self.consulta = rutas, consulta
-        self.signals = _XmlSignals()
-
-    def run(self):
-        try:
-            resultado = analizar_xml_archivos(self.consulta, self.rutas)
-        except (OSError, ValueError) as exc:
-            self.signals.terminado.emit(None, str(exc))
-        except Exception:
-            self.signals.terminado.emit(None, "No se pudo procesar la carga XML.")
-        else:
-            self.signals.terminado.emit(resultado, "")
-
-
 class SireConsultaDialog(QDialog):
     def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True, modo_asignacion=False):
         super().__init__(parent)
@@ -172,17 +151,10 @@ class SireConsultaDialog(QDialog):
         seleccion.addWidget(self.seleccion_info)
         seleccion.addStretch()
         layout.addLayout(seleccion)
-        xml_row = QHBoxLayout()
         self.xml_info = QLabel()
         self.xml_info.setWordWrap(True)
         self.xml_info.setTextFormat(Qt.TextFormat.PlainText)
-        xml_row.addWidget(self.xml_info, 1)
-        self.xml_button = QPushButton("Cargar XML de comprobantes")
-        self.xml_button.setObjectName("primary")
-        self.xml_button.setToolTip("Selecciona archivos XML o ZIP de tus comprobantes. No se descargan automáticamente de SUNAT.")
-        self.xml_button.clicked.connect(self._cargar_xml)
-        xml_row.addWidget(self.xml_button)
-        layout.addLayout(xml_row)
+        layout.addWidget(self.xml_info)
         self.table = QTableWidget()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -203,7 +175,7 @@ class SireConsultaDialog(QDialog):
         self.next.clicked.connect(lambda: self._cambiar_pagina(1))
         pages.addWidget(self.next)
         layout.addLayout(pages)
-        self.message = QLabel("Concepto muestra las descripciones de ítems del XML asociado. Carga uno o varios XML/ZIP si faltan conceptos.")
+        self.message = QLabel("Concepto se completa con los XML que estén disponibles en la descarga. La recuperación adicional desde SUNAT aún no está habilitada.")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
@@ -361,9 +333,7 @@ class SireConsultaDialog(QDialog):
         n = len(self._seleccion)
         self.seleccionar_todos.setVisible(normalizado)
         self.seleccion_info.setVisible(normalizado)
-        self.xml_button.setVisible(normalizado)
         self.xml_info.setVisible(normalizado)
-        self.xml_button.setEnabled(normalizado and total > 0 and not self._task)
         con_concepto = sum(bool(d.get("concepto")) for d in self.consulta.documentos or [])
         self.xml_info.setText(f"Conceptos XML: {con_concepto} de {total} · {total-con_concepto} por completar"
                               + (" · " + self.consulta.aviso_xml if self.consulta.aviso_xml else ""))
@@ -399,31 +369,6 @@ class SireConsultaDialog(QDialog):
                                             and all(self._identidades[i] is not None for i in rows)
                                             and (any(c["activa"] and c["imputable"] for c in self._catalogo)
                                                  or any(self.consulta.documentos[i]["cuenta_contable"] for i in rows))))
-
-    def _cargar_xml(self):
-        if self._task or self.selector.currentData() != -1 or not self.consulta.documentos:
-            return
-        rutas, _ = QFileDialog.getOpenFileNames(
-            self, "Selecciona los XML o ZIP de los comprobantes", "", "Comprobantes electrónicos (*.xml *.zip)")
-        if not rutas:
-            return
-        self._task = _XmlTask(rutas, self.consulta)
-        self._task.signals.terminado.connect(self._xml_terminado)
-        self.message.setText("Leyendo XML y buscando coincidencias de emisor, receptor, tipo, serie, número y fecha…")
-        self._bloquear(True)
-        QThreadPool.globalInstance().start(self._task)
-
-    @Slot(object, str)
-    def _xml_terminado(self, resultado, error):
-        self._task = None
-        if error:
-            self.message.setText("No se cargaron los XML: " + error + " Se mantienen los conceptos previos.")
-        else:
-            aplicar_conceptos(self.consulta, resultado)
-            self.consulta.aviso_xml = resultado.resumen()
-            self.message.setText(resultado.resumen() + ". No se verificaron firmas digitales; no se modificó SUNAT ni MySQL.")
-        self._bloquear(False)
-        self._render()
 
     def _asignar_seleccion(self):
         self._asignar(self._filas_seleccionadas())
@@ -557,7 +502,7 @@ class SireConsultaDialog(QDialog):
                     item.setToolTip("<qt>" + escape(str(valor or {
                         "SIN_DESCRIPCION": "Se encontró un XML del comprobante, pero sus ítems no tienen descripción.",
                         "CONFLICTO": "Se encontraron XML con descripciones distintas para el mismo comprobante. Verifica el original.",
-                    }.get(estado_concepto(fila), "No se ha vinculado el XML original. Cárgalo para obtener la descripción de los ítems."))) +
+                    }.get(estado_concepto(fila), "No se ha recuperado el XML original en esta consulta."))) +
                                     ("<br>" + escape(" | ".join(fila["observaciones"])) if fila.get("observaciones") else "") + "</qt>")
                 self.table.setItem(j, i, item)
         if normalizado:
@@ -668,7 +613,7 @@ class SireConsultaDialog(QDialog):
         QThreadPool.globalInstance().start(self._task)
 
     def _bloquear(self, ocupado):
-        for widget in (self.seleccionar_todos, self.xml_button, self.table, self.selector,
+        for widget in (self.seleccionar_todos, self.table, self.selector,
                        self.previous, self.next, self.txt_button, self.zip_button,
                        self.excel_button, self.close_button, self.plan_button,
                        self.recargar_cuentas, self.asignar_button, self.asignar_todos,
