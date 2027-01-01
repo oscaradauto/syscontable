@@ -206,7 +206,7 @@ class DesktopTests(unittest.TestCase):
                 asignar.assert_called_once_with([0, 1])
             dialog.close()
 
-    def test_ticket_listo_abre_comprobantes_en_flujo_de_periodos(self):
+    def test_ticket_listo_espera_click_en_asignar_cuenta(self):
         self.view.abrir_al_terminar = True
         self.view.ticket.setText(TICKET)
         original = zip_txt(txt())
@@ -216,8 +216,13 @@ class DesktopTests(unittest.TestCase):
         with patch("desktop.app.views.sire_propuesta_view.SireConsultaDialog") as dialog:
             self.view.check_button.click()
             self.esperar()
+            dialog.assert_not_called()
+            self.assertEqual(self.view.consulta_button.text(), "Asignar cuenta")
+            self.assertTrue(self.view.consulta_button.isEnabled())
+            self.view.consulta_button.click()
             dialog.return_value.exec.assert_called_once()
             self.assertEqual(dialog.call_args.args[0].paquete, original)
+            self.assertTrue(dialog.call_args.kwargs["modo_asignacion"])
 
     def test_registro_modo_cpe_conserva_callback_al_consultar_ticket(self):
         self.view.close()
@@ -278,10 +283,11 @@ class DesktopTests(unittest.TestCase):
         self.api.consultar_propuesta_sire.assert_not_called()
         self.api.ejecutar_operacion_sire.assert_not_called()
 
-    def test_seleccion_300_filas_y_concepto_individual_masivo(self):
+    def test_seleccion_300_filas_y_concepto_xml_masivo(self):
         from desktop.app.services.sire_descarga import preparar_consulta, guardar_excel, CAMPOS
         from desktop.app.views.sire_consulta_dialog import SireConsultaDialog, COL_CONCEPTO
-        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        from PySide6.QtWidgets import QFileDialog
+        from tests.test_sire_conceptos import xml_cpe
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from openpyxl import load_workbook
@@ -296,9 +302,9 @@ class DesktopTests(unittest.TestCase):
         try:
             self.assertEqual(dialog.table.horizontalHeader().visualIndex(COL_CONCEPTO), 7)
             self.assertEqual(dialog.table.rowCount(), 150)
-            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "")
+            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "Sin descripción XML")
             self.assertFalse(dialog.asignar_button.isEnabled())
-            self.assertFalse(dialog.concepto_button.isEnabled())
+            self.assertTrue(dialog.xml_button.isEnabled())
             dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
             self.assertEqual(dialog.seleccionar_todos.checkState(), Qt.CheckState.PartiallyChecked)
             dialog.next.click()
@@ -308,17 +314,23 @@ class DesktopTests(unittest.TestCase):
             with patch.object(dialog, "_asignar") as asignar:
                 dialog.asignar_button.click()
                 asignar.assert_called_once_with([0, 299])
-            with patch.object(QInputDialog, "getText", return_value=("Compra de insumos", True)), \
-                 patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-                dialog.concepto_button.click()
-            self.assertEqual(consulta.documentos[0]["concepto"], "Compra de insumos")
+            with TemporaryDirectory() as folder:
+                p1 = Path(folder) / "uno.xml"
+                p1.write_bytes(xml_cpe(numero="1", descripciones=("=1+1",)))
+                p2 = Path(folder) / "ultimo.xml"
+                p2.write_bytes(xml_cpe(numero="300", descripciones=("Compra de insumos",)))
+                with patch.object(QFileDialog, "getOpenFileNames", return_value=([str(p1), str(p2)], "")):
+                    dialog.xml_button.click()
+                    self.assertFalse(dialog.close_button.isEnabled())
+                    self.assertTrue(QThreadPool.globalInstance().waitForDone(5000))
+                    self.app.processEvents()
+                self.assertIsNone(dialog._task)
+            self.assertEqual(consulta.documentos[0]["concepto"], "=1+1")
             self.assertEqual(consulta.documentos[299]["concepto"], "Compra de insumos")
             self.assertEqual(consulta.documentos[1]["concepto"], "")
+            self.assertIn("2 de 300", dialog.xml_info.text())
             dialog.previous.click()
             self.assertEqual(dialog.table.item(0, 0).checkState(), Qt.CheckState.Checked)
-            self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "Compra de insumos")
-            with patch.object(QInputDialog, "getText", return_value=("=1+1", True)):
-                dialog._detalle(dialog.table.item(0, COL_CONCEPTO))
             self.assertEqual(dialog.table.item(0, COL_CONCEPTO).text(), "=1+1")
             dialog.seleccionar_todos.click()
             self.assertEqual(len(dialog._filas_seleccionadas()), 300)
@@ -345,8 +357,9 @@ class DesktopTests(unittest.TestCase):
             self.api.asignar_cuenta.assert_not_called()
             self.api.ejecutar_operacion_sire.assert_not_called()
         finally:
-            with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-                dialog.close()
+            QThreadPool.globalInstance().waitForDone(5000)
+            self.app.processEvents()
+            dialog.close()
             dialog.deleteLater()
 
     def test_vista_sire_resalta_filas_con_observaciones(self):

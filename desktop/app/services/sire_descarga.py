@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import re
 
+from desktop.app.services.sire_conceptos import analizar_xml_paquete, aplicar_conceptos
 from backend.app.core.sire_texto import TxtOriginal, _textos, MAX_BYTES, MAX_PAQUETE, MAX_FILAS, MAX_ARCHIVOS, MAX_COLUMNAS
 IMPORTE = re.compile(r"[+-]?\s*\d{1,12}(?:\.\d{1,2})?")
 
@@ -29,6 +30,7 @@ class ConsultaExportable:
     documentos: list[dict] | None
     aviso: str = ""
     clasificaciones_consultadas: bool = False
+    aviso_xml: str = ""
 
 
 def _decimal(value):
@@ -153,6 +155,7 @@ def preparar_consulta(libro, periodo, ruc, origen, ticket, paquete=None, nombre=
                 for campo in ("base", "igv", "total"):
                     fila[campo] = _decimal(d.get(campo))
                 fila["cuenta_contable"] = ""
+                fila["concepto"] = ""
                 fila["observaciones"] = list(d.get("observaciones") or [])
                 docs.append(fila)
         aviso = ("Vista de la comparación: no está disponible el TXT original en esta consulta. "
@@ -163,7 +166,16 @@ def preparar_consulta(libro, periodo, ruc, origen, ticket, paquete=None, nombre=
         raise ValueError("No hay datos de consulta para exportar.")
     if docs is not None:
         _observar(docs, libro)
-    return ConsultaExportable(libro, periodo, ruc, origen, ticket, paquete, archivos, docs, aviso)
+    consulta = ConsultaExportable(libro, periodo, ruc, origen, ticket, paquete, archivos, docs, aviso)
+    if docs and paquete:
+        try:
+            resultado = analizar_xml_paquete(consulta)
+            aplicar_conceptos(consulta, resultado)
+            if resultado.xml_leidos or resultado.invalidos:
+                consulta.aviso_xml = resultado.resumen()
+        except ValueError as exc:
+            consulta.aviso_xml = "No se pudieron procesar los XML del ZIP: " + str(exc)
+    return consulta
 
 
 def resumen_totales(consulta):
@@ -247,7 +259,7 @@ def guardar_excel(path, consulta):
                      ("TXT originales", len(consulta.archivos)),
                      ("Comprobantes interpretados", len(consulta.documentos) if consulta.documentos is not None else "No disponible"),
                      ("Aviso", consulta.aviso), ("Cuenta contable", "Clasificación local recuperada de MySQL; editar el Excel no actualiza la base." if consulta.clasificaciones_consultadas else "No se consultaron las clasificaciones de MySQL; los campos vacíos no certifican ausencia de cuenta."),
-                     ("Concepto", "Anotación manual de la consulta; no es descripción certificada de SUNAT ni se guarda en MySQL."),
+                     ("Concepto", "Descripciones de ítems de XML UBL asociados localmente; los vacíos indican falta de XML o descripción. No se verifica firma digital ni se guarda en MySQL."),
                      ("Alcance", "Importes informativos del archivo, sin conversión ni certificación fiscal. Incluyen duplicados si existen.")):
             append(ws, (k, v))
         if consulta.documentos is not None:
@@ -289,6 +301,7 @@ def preparar_consulta_local(result, libro, periodo):
         for k in ("base", "igv", "total"):
             d[k] = _decimal(d[k])
         d["observaciones"] = list(d.get("observaciones") or [])
+        d["concepto"] = ""
         docs.append(d)
     _observar(docs, libro)
     return ConsultaExportable(libro, periodo, result["ruc"], "COMPROBANTES LOCALES", "", None, (), docs,

@@ -9,13 +9,14 @@ from html import escape
 from desktop.app.ui.theme import REVIEW_BG, REVIEW_TEXT
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QLineEdit, QMessageBox, QDialogButtonBox, QCheckBox, QInputDialog)
+                               QLineEdit, QMessageBox, QDialogButtonBox, QCheckBox)
 
 from desktop.app.services.sire_descarga import (CAMPOS, ENCABEZADOS, guardar_excel, guardar_txts,
                                                 resumen_totales)
 
 from backend.app.core.cuentas_contables import identidades_elegibles, identidad_documento, documento_desde_identidad
 from desktop.app.services.sunat_api_client import SunatApiError
+from desktop.app.services.sire_conceptos import analizar_xml_archivos, aplicar_conceptos
 from desktop.app.views.plan_contable_view import abrir_plan_contable
 from desktop.app.views.sire_import_dialog import SireImportDialog
 
@@ -103,8 +104,29 @@ class _ExportTask(QRunnable):
             self.signals.terminado.emit("")
 
 
+class _XmlSignals(QObject):
+    terminado = Signal(object, str)
+
+
+class _XmlTask(QRunnable):
+    def __init__(self, rutas, consulta):
+        super().__init__()
+        self.rutas, self.consulta = rutas, consulta
+        self.signals = _XmlSignals()
+
+    def run(self):
+        try:
+            resultado = analizar_xml_archivos(self.consulta, self.rutas)
+        except (OSError, ValueError) as exc:
+            self.signals.terminado.emit(None, str(exc))
+        except Exception:
+            self.signals.terminado.emit(None, "No se pudo procesar la carga XML.")
+        else:
+            self.signals.terminado.emit(resultado, "")
+
+
 class SireConsultaDialog(QDialog):
-    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True):
+    def __init__(self, consulta, parent=None, *, mostrar_zip=True, api=None, empresa_id=None, permitir_importar=True, modo_asignacion=False):
         super().__init__(parent)
         self.consulta = consulta
         self.api, self.empresa_id = api, empresa_id
@@ -114,12 +136,15 @@ class SireConsultaDialog(QDialog):
         self._task = None
         self._page = 0
         self._seleccion = set()
-        self._concepto_sin_exportar = False
-        self.setWindowTitle(f"{consulta.libro.upper()} · {consulta.periodo} · {consulta.origen}")
+        self._centrar_al_mostrar = modo_asignacion
+        self.setWindowTitle(("Asignar cuentas · " if modo_asignacion else "") +
+                            f"{consulta.libro.upper()} · {consulta.periodo} · {consulta.origen}")
         self.resize(1250, 660)
         self.setMinimumSize(760, 480)
         layout = QVBoxLayout(self)
-        title = QLabel(f"{consulta.libro.upper()} · {consulta.periodo[:4]}/{consulta.periodo[4:]} · {consulta.origen}")
+        title = QLabel(("Asignar cuentas · " if modo_asignacion else "") +
+                       f"{consulta.libro.upper()} · {consulta.periodo[:4]}/{consulta.periodo[4:]} · {consulta.origen}")
+        title.setWordWrap(True)
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         info = QLabel(f"RUC: {consulta.ruc or 'no informado'}" + (f" · Ticket: {consulta.ticket or 'archivo local'}" if consulta.origen != "COMPROBANTES LOCALES" else ""))
@@ -146,10 +171,18 @@ class SireConsultaDialog(QDialog):
         self.seleccion_info = QLabel()
         seleccion.addWidget(self.seleccion_info)
         seleccion.addStretch()
-        self.concepto_button = QPushButton("Asignar concepto a selección")
-        self.concepto_button.clicked.connect(lambda: self._editar_concepto(self._filas_seleccionadas()))
-        seleccion.addWidget(self.concepto_button)
         layout.addLayout(seleccion)
+        xml_row = QHBoxLayout()
+        self.xml_info = QLabel()
+        self.xml_info.setWordWrap(True)
+        self.xml_info.setTextFormat(Qt.TextFormat.PlainText)
+        xml_row.addWidget(self.xml_info, 1)
+        self.xml_button = QPushButton("Cargar XML de comprobantes")
+        self.xml_button.setObjectName("primary")
+        self.xml_button.setToolTip("Selecciona archivos XML o ZIP de tus comprobantes. No se descargan automáticamente de SUNAT.")
+        self.xml_button.clicked.connect(self._cargar_xml)
+        xml_row.addWidget(self.xml_button)
+        layout.addLayout(xml_row)
         self.table = QTableWidget()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -170,7 +203,7 @@ class SireConsultaDialog(QDialog):
         self.next.clicked.connect(lambda: self._cambiar_pagina(1))
         pages.addWidget(self.next)
         layout.addLayout(pages)
-        self.message = QLabel("Doble clic en Concepto para completar una anotación manual; se conserva en esta consulta y en Excel, no en MySQL.")
+        self.message = QLabel("Concepto muestra las descripciones de ítems del XML asociado. Carga uno o varios XML/ZIP si faltan conceptos.")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
@@ -179,9 +212,9 @@ class SireConsultaDialog(QDialog):
         self.plan_button.clicked.connect(self._plan)
         self.recargar_cuentas = QPushButton("Actualizar cuentas")
         self.recargar_cuentas.clicked.connect(self._cargar_cuentas)
-        self.asignar_button = QPushButton("Asignar cuenta a selección")
+        self.asignar_button = QPushButton("Asignar cuenta a seleccionados")
         self.asignar_button.clicked.connect(self._asignar_seleccion)
-        self.asignar_todos = QPushButton("Asignar cuenta masiva")
+        self.asignar_todos = QPushButton("Asignación masiva de cuenta")
         self.asignar_todos.clicked.connect(self._asignar_periodo)
         for button in (self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos):
             button.setVisible(bool(self.api is not None and self.empresa_id is not None and consulta.documentos))
@@ -274,7 +307,7 @@ class SireConsultaDialog(QDialog):
         try:
             self._aplicar_cuentas(self.api.consultar_clasificaciones(
                 self.empresa_id, self.consulta.libro, self.consulta.periodo))
-            self.message.setText("Doble clic en Cuenta contable o Concepto para editar individualmente. Marca las casillas para asignar en grupo. Concepto se conserva en consulta y Excel. "
+            self.message.setText("Doble clic en Cuenta contable para asignar individualmente. Marca casillas y pulsa Asignar cuenta a seleccionados. "
                                  + ("Compras: cuenta de gasto o activo según corresponda." if self.consulta.libro == "rce"
                                     else "Ventas: cuenta de ingreso según corresponda."))
         except (SunatApiError, ValueError) as exc:
@@ -325,8 +358,12 @@ class SireConsultaDialog(QDialog):
         n = len(self._seleccion)
         self.seleccionar_todos.setVisible(normalizado)
         self.seleccion_info.setVisible(normalizado)
-        self.concepto_button.setVisible(normalizado)
-        self.concepto_button.setEnabled(normalizado and n > 0 and not self._task)
+        self.xml_button.setVisible(normalizado)
+        self.xml_info.setVisible(normalizado)
+        self.xml_button.setEnabled(normalizado and total > 0 and not self._task)
+        con_concepto = sum(bool(d.get("concepto")) for d in self.consulta.documentos or [])
+        self.xml_info.setText(f"Conceptos XML: {con_concepto} de {total} · {total-con_concepto} sin descripción XML"
+                              + (" · " + self.consulta.aviso_xml if self.consulta.aviso_xml else ""))
         self.seleccionar_todos.setEnabled(normalizado and total > 0 and not self._task)
         self.seleccionar_todos.blockSignals(True)
         self.seleccionar_todos.setCheckState(Qt.CheckState.Unchecked if not n else
@@ -358,34 +395,30 @@ class SireConsultaDialog(QDialog):
                                             and (any(c["activa"] and c["imputable"] for c in self._catalogo)
                                                  or any(self.consulta.documentos[i]["cuenta_contable"] for i in rows))))
 
-    def _editar_concepto(self, indices):
-        if self._task or not indices or self.selector.currentData() != -1:
+    def _cargar_xml(self):
+        if self._task or self.selector.currentData() != -1 or not self.consulta.documentos:
             return
-        anterior = str(self.consulta.documentos[indices[0]].get("concepto") or "") if len(indices) == 1 else ""
-        concepto, ok = QInputDialog.getText(
-            self, "Concepto del comprobante",
-            f"Concepto manual para {len(indices)} comprobante(s).\n"
-            "Se conserva en esta consulta y se incluye en Excel. No modifica SUNAT ni MySQL.\n"
-            "Deja el campo vacío para quitarlo.",
-            text=anterior)
-        if not ok:
+        rutas, _ = QFileDialog.getOpenFileNames(
+            self, "Selecciona los XML o ZIP de los comprobantes", "", "Comprobantes electrónicos (*.xml *.zip)")
+        if not rutas:
             return
-        concepto = concepto.strip()
-        if len(concepto) > 255 or any(ord(c) < 32 for c in concepto):
-            QMessageBox.warning(self, "Concepto", "Ingresa hasta 255 caracteres en una sola línea.")
-            return
-        if not any(self.consulta.documentos[i].get("concepto", "") != concepto for i in indices):
-            return
-        if len(indices) > 1 and QMessageBox.question(
-                self, "Confirmar concepto masivo",
-                f"¿Reemplazar el concepto en {len(indices)} comprobantes seleccionados?"
-                ) != QMessageBox.StandardButton.Yes:
-            return
-        for i in indices:
-            self.consulta.documentos[i]["concepto"] = concepto
-        self._concepto_sin_exportar = True
+        self._task = _XmlTask(rutas, self.consulta)
+        self._task.signals.terminado.connect(self._xml_terminado)
+        self.message.setText("Leyendo XML y buscando coincidencias de emisor, receptor, tipo, serie, número y fecha…")
+        self._bloquear(True)
+        QThreadPool.globalInstance().start(self._task)
+
+    @Slot(object, str)
+    def _xml_terminado(self, resultado, error):
+        self._task = None
+        if error:
+            self.message.setText("No se cargaron los XML: " + error + " Se mantienen los conceptos previos.")
+        else:
+            aplicar_conceptos(self.consulta, resultado)
+            self.consulta.aviso_xml = resultado.resumen()
+            self.message.setText(resultado.resumen() + ". No se verificaron firmas digitales; no se modificó SUNAT ni MySQL.")
+        self._bloquear(False)
         self._render()
-        self.message.setText(f"Concepto actualizado en {len(indices)} comprobante(s). Exporta Excel para conservarlo.")
 
     def _asignar_seleccion(self):
         self._asignar(self._filas_seleccionadas())
@@ -505,12 +538,15 @@ class SireConsultaDialog(QDialog):
             valores = ((" | ".join(fila[k]) if k == "observaciones" else fila.get(k)) for k in CAMPOS) if normalizado else fila
             for i, valor in enumerate(valores, int(normalizado)):
                 item = QTableWidgetItem("" if valor is None else str(valor))
+                if normalizado and i == COL_CONCEPTO and not valor:
+                    item.setText("Sin descripción XML")
+                    item.setForeground(QColor("#aebdcb"))
                 if normalizado and fila.get("observaciones"):
                     item.setBackground(QColor(REVIEW_BG))
                     item.setForeground(QColor(REVIEW_TEXT))
                     item.setToolTip("<qt>" + escape(" | ".join(fila["observaciones"])) + "</qt>")
                 if normalizado and i == COL_CONCEPTO:
-                    item.setToolTip("<qt>" + escape(str(valor or "Doble clic para completar el concepto manual.")) +
+                    item.setToolTip("<qt>" + escape(str(valor or "Carga el XML original del comprobante para obtener la descripción de los ítems.")) +
                                     ("<br>" + escape(" | ".join(fila["observaciones"])) if fila.get("observaciones") else "") + "</qt>")
                 self.table.setItem(j, i, item)
         if normalizado:
@@ -532,7 +568,7 @@ class SireConsultaDialog(QDialog):
             header.moveSection(header.visualIndex(COL_CUENTA), 6)
             header.moveSection(header.visualIndex(COL_CONCEPTO), 7)
             self.table.horizontalHeaderItem(COL_CONCEPTO).setToolTip(
-                "Anotación manual de la consulta; doble clic para editar. Se incluye en Excel, no en MySQL.")
+                "Descripción de los ítems del XML UBL asociado. Doble clic para ver el detalle; se incluye en Excel.")
         else:
             header = self.table.horizontalHeader()
             for logical in range(len(headers)):
@@ -546,9 +582,6 @@ class SireConsultaDialog(QDialog):
         index = self._page * POR_PAGINA + item.row()
         fila = filas[index]
         if normalizado and item.column() == 0:
-            return
-        if normalizado and item.column() == COL_CONCEPTO:
-            self._editar_concepto([index])
             return
         if normalizado and item.column() == COL_CUENTA and self._cuentas_cargadas:
             self._asignar([index])
@@ -620,42 +653,43 @@ class SireConsultaDialog(QDialog):
         self._task = _ExportTask(path, self.consulta)
         self._task.signals.terminado.connect(self._excel_terminado)
         self.message.setText("Generando Excel de todos los comprobantes, no solo de la página visible...")
-        self.seleccionar_todos.setEnabled(False)
-        self.concepto_button.setEnabled(False)
-        self.table.setEnabled(False)
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button):
-            button.setEnabled(False)
+        self._bloquear(True)
         QThreadPool.globalInstance().start(self._task)
+
+    def _bloquear(self, ocupado):
+        for widget in (self.seleccionar_todos, self.xml_button, self.table, self.selector,
+                       self.previous, self.next, self.txt_button, self.zip_button,
+                       self.excel_button, self.close_button, self.plan_button,
+                       self.recargar_cuentas, self.asignar_button, self.asignar_todos,
+                       self.import_button, self.contabilizar_button):
+            widget.setEnabled(not ocupado)
+        if not ocupado:
+            self._habilitar_asignacion()
 
     @Slot(str)
     def _excel_terminado(self, error):
         self._task = None
-        self.table.setEnabled(True)
-        if not error:
-            self._concepto_sin_exportar = False
         self.message.setText(f"No se pudo exportar: {error}" if error else "Excel guardado. No se modificaron MySQL ni SUNAT.")
-        for button in (self.txt_button, self.zip_button, self.excel_button, self.close_button, self.plan_button, self.recargar_cuentas, self.asignar_button, self.asignar_todos, self.import_button, self.contabilizar_button):
-            button.setEnabled(True)
-        self._habilitar_asignacion()
+        self._bloquear(False)
+        self._render()
 
-    def _confirmar_cierre(self):
-        if self._task:
-            return False
-        if self._concepto_sin_exportar:
-            if QMessageBox.question(self, "Conceptos sin exportar",
-                    "Los conceptos manuales aún no se han exportado a Excel. No se guardan en MySQL. "
-                    "¿Cerrar de todas formas?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-                return False
-            self._concepto_sin_exportar = False
-        return True
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._centrar_al_mostrar:
+            self._centrar_al_mostrar = False
+            pantalla = self.screen()
+            if pantalla:
+                area = pantalla.availableGeometry()
+                self.resize(min(self.width(), max(self.minimumWidth(), area.width()-40)),
+                            min(self.height(), max(self.minimumHeight(), area.height()-60)))
+                self.move(area.center() - self.rect().center())
 
     def reject(self):
-        if self._confirmar_cierre():
+        if not self._task:
             super().reject()
 
     def closeEvent(self, event):
-        if self._confirmar_cierre():
-            super().closeEvent(event)
-        else:
+        if self._task:
             event.ignore()
+        else:
+            super().closeEvent(event)
