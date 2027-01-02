@@ -8,15 +8,20 @@ no guarda datos. Un error de autorización detiene la prueba.
 import argparse
 import base64
 from datetime import date
+import errno
 from getpass import getpass, GetPassWarning
+from http.client import RemoteDisconnected
 from io import BytesIO
 import json
 import re
+import socket
+import ssl
 from uuid import UUID
 import warnings
 from zipfile import ZipFile, is_zipfile
 
 import requests
+from urllib3.exceptions import ReadTimeoutError
 
 from desktop.app.services.sire_conceptos import MAX_XML, leer_comprobante_xml
 
@@ -31,6 +36,62 @@ MAX_ARCHIVO = 10 * 1024 * 1024
 
 class ErrorDiagnostico(ValueError):
     """Mensaje fijo, seguro para mostrar sin revelar la respuesta."""
+
+
+def clasificar_error_red(error):
+    """Clasifica por tipos y códigos, sin mostrar mensajes, URLs ni secretos."""
+    pendientes = [error]
+    revisados = set()
+    causas = []
+    while pendientes:
+        causa = pendientes.pop()
+        if not isinstance(causa, BaseException) or id(causa) in revisados:
+            continue
+        revisados.add(id(causa))
+        causas.append(causa)
+        pendientes.extend((causa.__cause__, causa.__context__,
+                           getattr(causa, "reason", None), *causa.args))
+
+    def tiene(tipo):
+        return any(isinstance(causa, tipo) for causa in causas)
+
+    codigos = {getattr(causa, campo, None) for causa in causas
+               for campo in ("errno", "winerror")}
+    if tiene(requests.exceptions.ProxyError):
+        return "PROXY_ERROR (fallo de conexión con proxy)"
+    if tiene((requests.exceptions.SSLError, ssl.SSLError)):
+        return "TLS_ERROR (fallo de TLS o certificado)"
+    if tiene(socket.gaierror):
+        return "DNS_ERROR (no se pudo resolver el host)"
+    if tiene(RemoteDisconnected):
+        return "REMOTE_DISCONNECTED (conexión cerrada sin respuesta HTTP)"
+    if tiene(ConnectionResetError) or codigos & {errno.ECONNRESET, 10054}:
+        return "CONNECTION_RESET (conexión interrumpida)"
+    if tiene(ConnectionRefusedError) or codigos & {errno.ECONNREFUSED, 10061}:
+        return "CONNECTION_REFUSED (conexión rechazada)"
+    if tiene(requests.exceptions.ConnectTimeout):
+        return "CONNECT_TIMEOUT (tiempo de conexión agotado)"
+    if tiene((requests.exceptions.ReadTimeout, ReadTimeoutError)):
+        return "READ_TIMEOUT (tiempo de lectura agotado)"
+    if tiene((requests.exceptions.Timeout, TimeoutError)):
+        return "TIMEOUT (tiempo de espera agotado)"
+    if tiene(requests.exceptions.ChunkedEncodingError):
+        return "RESPUESTA_INCOMPLETA"
+    return "CONNECTION_ERROR (causa específica no identificada)"
+
+
+def diagnosticar_red():
+    """Una única petición pública a la raíz, sin credenciales ni documentos."""
+    print("Diagnóstico de conectividad pública: api-cpe.sunat.gob.pe")
+    print("Un HEAD sin credenciales, proxy de entorno ni redirecciones; TLS verificado.")
+    with requests.Session() as sesion:
+        sesion.trust_env = False
+        with sesion.head(SCOPE + "/", timeout=(10, 20),
+                         allow_redirects=False, verify=True, stream=True) as respuesta:
+            print("HTTP conectividad:", respuesta.status_code)
+            print("Se recibió una respuesta HTTP del host.")
+            print("Esto no confirma la ruta candidata ni autorización de descarga.")
+    return 0
 
 
 def leer_json(respuesta, limite):
@@ -190,17 +251,23 @@ def probar_descarga(token, identidad, receptor, mostrar_concepto=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Diagnóstico local para el permiso consultacpe.")
-    parser.add_argument("--probar-descarga", action="store_true",
-                        help="Habilita una única consulta candidata para una compra propia.")
+    opciones = parser.add_mutually_exclusive_group()
+    opciones.add_argument("--probar-descarga", action="store_true",
+                          help="Habilita una única consulta candidata para una compra propia.")
+    opciones.add_argument("--diagnosticar-red", action="store_true",
+                          help="Comprueba conectividad al host api-cpe, sin credenciales ni token.")
     parser.add_argument("--mostrar-concepto", action="store_true")
     args = parser.parse_args(argv)
     if args.mostrar_concepto and not args.probar_descarga:
         parser.error("--mostrar-concepto requiere --probar-descarga")
-    print("Laboratorio: host oficial SUNAT, ruta de descarga no documentada oficialmente.")
-    print("Solo una autenticación" + (" y un GET de consulta." if args.probar_descarga else "."))
-    print("No requiere navegador, no guarda datos ni modifica credenciales o permisos.")
     token = None
+    etapa = "conectividad pública" if args.diagnosticar_red else "autenticación"
     try:
+        if args.diagnosticar_red:
+            return diagnosticar_red()
+        print("Laboratorio: host oficial SUNAT, ruta de descarga no documentada oficialmente.")
+        print("Solo una autenticación" + (" y un GET de consulta." if args.probar_descarga else "."))
+        print("No requiere navegador, no guarda datos ni modifica credenciales o permisos.")
         ruc = input("RUC de la empresa: ").strip()
         if not re.fullmatch(r"[0-9]{11}", ruc):
             raise ErrorDiagnostico("RUC de empresa inválido.")
@@ -230,6 +297,8 @@ def main(argv=None):
             print("No se obtuvo token; prueba detenida.")
             return 1
         if args.probar_descarga:
+            etapa = "descarga"
+            print("Etapa: consulta de la ruta candidata en api-cpe.sunat.gob.pe")
             return probar_descarga(token, identidad, ruc, args.mostrar_concepto)
         return 0
     except (EOFError, KeyboardInterrupt, GetPassWarning):
@@ -238,8 +307,9 @@ def main(argv=None):
     except ErrorDiagnostico as error:
         print(str(error))
         return 1
-    except requests.RequestException:
-        print("Error de red/TLS o tiempo de espera; no se reintentará.")
+    except requests.RequestException as error:
+        print(f"Error de red en {etapa}: {clasificar_error_red(error)}.")
+        print("No se reintentará.")
         return 1
     except Exception:
         # No imprimir excepciones remotas, credenciales, cuerpos ni trazas privadas.

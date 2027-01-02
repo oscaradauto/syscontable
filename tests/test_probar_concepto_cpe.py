@@ -1,8 +1,10 @@
 """Pruebas del laboratorio sin red, credenciales reales ni MySQL."""
 import base64
 from contextlib import redirect_stdout
+from http.client import RemoteDisconnected
 from io import BytesIO, StringIO
 import json
+import socket
 import unittest
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
@@ -113,6 +115,51 @@ class PruebaConceptoCPETests(unittest.TestCase):
             self.assertFalse(post.call_args.kwargs["allow_redirects"])
         for texto in ("TOKEN_PRIVADO", "CLAVE", "SECRET"):
             self.assertNotIn(texto, salida.getvalue())
+
+    def test_clasificacion_red_sin_datos_privados(self):
+        casos = [
+            (lab.requests.exceptions.SSLError("SECRETO"), "TLS_ERROR"),
+            (lab.requests.exceptions.ProxyError("SECRETO"), "PROXY_ERROR"),
+            (lab.requests.exceptions.ConnectTimeout("SECRETO"), "CONNECT_TIMEOUT"),
+            (lab.requests.exceptions.ConnectionError(lab.ReadTimeoutError(None, "/", "SECRETO")), "READ_TIMEOUT"),
+            (lab.requests.exceptions.ConnectionError(socket.gaierror("SECRETO")), "DNS_ERROR"),
+            (lab.requests.exceptions.ConnectionError(RemoteDisconnected("SECRETO")), "REMOTE_DISCONNECTED"),
+            (lab.requests.exceptions.ConnectionError(ConnectionResetError("SECRETO")), "CONNECTION_RESET"),
+        ]
+        for error, categoria in casos:
+            with self.subTest(categoria=categoria):
+                diagnostico = lab.clasificar_error_red(error)
+                self.assertIn(categoria, diagnostico)
+                self.assertNotIn("SECRETO", diagnostico)
+
+    def test_diagnostico_red_sin_credenciales_ni_descarga(self):
+        salida = StringIO()
+        with patch("builtins.input") as entrada, patch.object(lab, "getpass") as clave, \
+                patch.object(lab.requests, "Session") as sesion, redirect_stdout(salida):
+            s = sesion.return_value.__enter__.return_value
+            s.head.return_value = respuesta(404, {})
+            self.assertEqual(lab.main(["--diagnosticar-red"]), 0)
+            entrada.assert_not_called()
+            clave.assert_not_called()
+            s.head.assert_called_once_with(lab.SCOPE + "/", timeout=(10, 20),
+                                           allow_redirects=False, verify=True, stream=True)
+            s.get.assert_not_called()
+            s.post.assert_not_called()
+        self.assertIn("HTTP conectividad: 404", salida.getvalue())
+        self.assertIn("no confirma", salida.getvalue())
+
+    def test_error_descarga_identifica_etapa_y_no_expone_excepcion(self):
+        entradas = [RECEPTOR, EMISOR, "01", "E001", "1", "20261115", "s",
+                    "USR", "11111111-1111-1111-1111-111111111111"]
+        salida = StringIO()
+        with patch("builtins.input", side_effect=entradas), patch.object(lab, "getpass", side_effect=["CLAVE", "SECRET"]), \
+                patch.object(lab, "solicitar_token", return_value="TOKEN_PRIVADO"), \
+                patch.object(lab, "probar_descarga", side_effect=lab.requests.exceptions.ConnectionError(
+                    RemoteDisconnected("TOKEN_PRIVADO"))) as descarga, redirect_stdout(salida):
+            self.assertEqual(lab.main(["--probar-descarga"]), 1)
+            descarga.assert_called_once()
+        self.assertIn("Error de red en descarga: REMOTE_DISCONNECTED", salida.getvalue())
+        self.assertNotIn("TOKEN_PRIVADO", salida.getvalue())
 
 
 if __name__ == "__main__":
